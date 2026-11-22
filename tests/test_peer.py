@@ -319,6 +319,29 @@ class PeerTests(unittest.TestCase):
             found = cli.list_peers('peer-25', as_json=True)
             self.assertEqual(found['peers'][0]['name'], 'peer-25')
 
+    def test_claude_inbox_message_says_how_to_reply(self):
+        # Claude adds "reply via SendMessage", which cannot reach a peer address; the message names peer say itself.
+        import socket as sk, threading
+        path = str(self.root / 'inbox.sock'); got = []
+        server = sk.socket(sk.AF_UNIX, sk.SOCK_STREAM); server.bind(path); server.listen(1)
+        def serve():
+            conn, _ = server.accept(); data = b''
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk: break
+                data += chunk
+            got.append(data); conn.close()
+        for sender, hint in ((dict(id='codex:x', name='lead', host='mac'), '(reply: peer say lead@mac "...")'),
+                             (dict(id='service:sm', name='sm', host='mac'), None)):
+            got.clear(); t = threading.Thread(target=serve); t.start()
+            mail = dict(id=secrets.token_hex(12), recipient='claude:r', sender=sender, body='hello')
+            self.assertTrue(d.native_send({'socket': path, 'token': 't'}, mail))
+            t.join(5)
+            content = json.loads(got[0].split(b'\n')[1])['message']['content']
+            self.assertIn('hello', content)
+            self.assertEqual(hint in content if hint else 'reply:' in content, bool(hint))
+        server.close()
+
     def test_hook_latency(self):
         start = time.perf_counter()
         for _ in range(30):

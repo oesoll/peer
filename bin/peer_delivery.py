@@ -111,8 +111,12 @@ def native_send(endpoint, mail):
     sender = mail['sender']
     mode = sender.get('mode') if sender.get('mode') in ('bypass', 'default') else 'default'
     origin = html.escape('peer:' + sender['name'] + '@' + sender['host'], quote=True)
+    # Claude follows this with "reply via SendMessage to the from= address", but SendMessage does not take a peer
+    # address ("to must be a bare teammate name", 11/22 fishing-i18n-asia) — say in the message how to answer.
+    how = '' if str(sender.get('id', '')).startswith('service:') else '\n(reply: peer say %s@%s "...")' % (sender['name'], sender['host'])
     content = ('<cross-session-message from="%s" from-name="%s" from-mode="%s">\n%s\n</cross-session-message>'
-               % (origin, html.escape(sender['name'] + '@' + sender['host'], quote=True), mode, envelope(mail, labelled=False)))
+               % (origin, html.escape(sender['name'] + '@' + sender['host'], quote=True), mode,
+                  envelope(mail, labelled=False) + how))
     message = {'msgV': 1, 'msg_id': str(uuid.UUID(mail['id'] + '00000000')), 'type': 'user', 'priority': 'next',
                'message': {'role': 'user', 'content': content}, 'from': 'peer:' + sender['name'] + '@' + sender['host']}
     sock = socket.socket(socket.AF_UNIX)
