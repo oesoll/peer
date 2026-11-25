@@ -342,6 +342,25 @@ class PeerTests(unittest.TestCase):
             self.assertEqual(hint in content if hint else 'reply:' in content, bool(hint))
         server.close()
 
+    def test_codex_takes_back_the_sm_name_from_an_ended_conversation(self):
+        # 11/25 fishing-codex-4: an ended app-server's thread kept the name (its row still said idle); the live
+        # thread stayed NAME-3 and mail for NAME went to the ended one.
+        import peer_codex
+        dead = dict(id='codex:old', session='old', kind='codex', name='lane', state='idle',
+                    process=dict(self.proc, start=[0, 0] if isinstance(self.proc['start'], list) else '0'))
+        c.write(c.path('sessions', 'codex:old'), dead)
+        c.write(c.root() / 'names.json', {'lane': 'codex:old', 'lane-3': 'codex:new'})
+        with patch.dict(os.environ, PEER_NAME='lane'):
+            self.assertEqual(peer_codex.reclaim_sm_name('codex:new', 'lane-3', {}), 'lane')
+            names = c.read(c.root() / 'names.json')
+            self.assertEqual(names['lane'], 'codex:new')
+            self.assertNotEqual(c.session('codex:old')['name'], 'lane')
+            # a live holder keeps it
+            live = dict(dead, id='codex:busy', session='busy', process=self.proc)
+            c.write(c.path('sessions', 'codex:busy'), live)
+            names['lane'] = 'codex:busy'; names['lane-4'] = 'codex:other'; c.write(c.root() / 'names.json', names)
+            self.assertEqual(peer_codex.reclaim_sm_name('codex:other', 'lane-4', {}), 'lane-4')
+
     def test_hook_latency(self):
         start = time.perf_counter()
         for _ in range(30):

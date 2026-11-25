@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import time
-from peer_core import claim_name, hold_fields, host, pane_label, lock, path, process, read, record_turn_failure, session_key, target, write
+from peer_core import alive, claim_name, hold_fields, root, host, pane_label, lock, path, process, read, record_turn_failure, session_key, target, write
 from peer_transport import CodexClient
 
 
@@ -31,6 +31,25 @@ def last_turn(client, sid):
         return False, None
     error = turns[0].get('error') or {}
     return True, ' '.join((error.get('message') or error.get('codexErrorInfo') or 'turn-failed').split())[:300]
+
+
+def reclaim_sm_name(ident, name, previous):
+    """The name sm gave this session, once whoever held it has ended. A Codex first opens an empty conversation and
+    starts the real one later (after a login, a stop and resume), so the real one registered while an ended
+    conversation still held the name and stayed NAME-3; mail for NAME went to the ended one for good (11/25
+    fishing-codex-4). Asked on every look, so it only claims when the holder has really gone."""
+    wanted = os.environ.get('PEER_NAME')
+    if not wanted or name == wanted or previous.get('chosen'):
+        return name
+    owner = read(root() / 'names.json').get(wanted)
+    if owner and owner != ident:
+        row = read(path('sessions', owner))
+        if row and alive(row) and row.get('state') != 'gone':
+            return name
+    try:
+        return claim_name(ident, wanted, rename=True)
+    except ValueError:
+        return name
 
 
 def watch(server, endpoint, stopped):
@@ -62,6 +81,7 @@ def watch(server, endpoint, stopped):
                             # PEER_NAME comes from peer spawn; otherwise name it the way the hook would.
                             name = previous.get('name') or claim_name(ident, os.environ.get('PEER_NAME') or pane_label()
                                                                       or (Path(thread['cwd']).name or 'agent')[:45] + '-codex')
+                            name = reclaim_sm_name(ident, name, previous)
                             now = time.time()
                             finished = before == 'working' and state == 'idle' and not failed
                             if failed:
