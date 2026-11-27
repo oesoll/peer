@@ -224,15 +224,27 @@ class PeerTests(unittest.TestCase):
         c.revive(row, hit)
         self.assertFalse(c.path('sessions', row['id']).exists())
 
+    def test_a_local_name_never_waits_on_other_machines(self):
+        # 11/27: NAME@mac and a plain local name waited on an unreachable Arch and blamed it in the error.
+        here = dict(id='claude:a', session='a', name='lane', host='test', state='idle')
+        with patch.object(cli, 'local_inventory', return_value=[here]), \
+                patch.object(cli, 'all_peers', side_effect=AssertionError('asked other machines')):
+            self.assertEqual(cli.resolve('lane'), here)
+            self.assertEqual(cli.resolve('lane@test'), here)
+            with self.assertRaisesRegex(ValueError, 'peer not found: gone-tab; run peer --all$'):
+                cli.resolve('gone-tab@test')
+
     def test_live_namesake_wins_and_exact_ids_resolve(self):
         live = dict(id='claude:new', session='new', name='duplicate', host='test', state='idle')
         gone = dict(live, id='claude:old', session='old', state='gone')
-        with patch.object(cli, 'all_peers', return_value=([gone, live], [])):
+        with patch.object(cli, 'all_peers', return_value=([gone, live], [])), \
+                patch.object(cli, 'local_inventory', return_value=[gone, live]):
             self.assertEqual(cli.resolve('duplicate'), live)
             self.assertEqual(cli.resolve('old'), gone)
             self.assertEqual(cli.resolve('claude:old@test'), gone)
         other = dict(live, id='claude:second', session='second')
-        with patch.object(cli, 'all_peers', return_value=([live, other], [])):
+        with patch.object(cli, 'all_peers', return_value=([live, other], [])), \
+                patch.object(cli, 'local_inventory', return_value=[live, other]):
             with self.assertRaisesRegex(ValueError, 'claude:new@test.*claude:second@test'):
                 cli.resolve('duplicate')
             self.assertEqual(cli.resolve('claude:second@test'), other)
