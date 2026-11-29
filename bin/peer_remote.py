@@ -2,7 +2,7 @@
 
 Rides the same transport peer messages use, including the authenticated relay tunnels. A relay request must
 finish within 25 s and travels as one string, so commands run detached on the target and are polled, and
-files move in 64 KB pieces. Where ssh reaches the target directly, callers can use ssh/scp instead.
+files move in 1 MB pieces. Where ssh reaches the target directly, callers can use ssh/scp instead.
 
 Target side: rpc ops exec_start / exec_poll / fget / fput (dispatched from `peer _rpc`). They give nothing
 beyond what the transport already allows: ssh is a shell, and relay requests are signed with the owners' key.
@@ -21,7 +21,12 @@ import time
 
 import peer_core
 
-CHUNK = 64 * 1024
+# Each piece is one relay round trip that starts a peer process on the target, so 64 KB pieces took 117 MB more than
+# ten minutes. A relay frame holds 8 MB; 1 MB, base64'd, fits it with room. Either side may still use another size:
+# readers go by the length they get back.
+CHUNK = 1024 * 1024
+# A read at an offset can simply be asked again, so one lost relay answer does not end a copy or a running command.
+RETRIES = 3
 
 
 def jobs_dir():
@@ -116,15 +121,49 @@ def call(host, request):
     return remote(host, request)
 
 
+def call_again(host, request):
+    """For requests that are safe to repeat (reads at an offset, a piece written at its offset)."""
+    for attempt in range(RETRIES):
+        try:
+            return call(host, request)
+        except OSError:  # the relay or tunnel did not answer (TimeoutError is one)
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(1 + attempt)
+
+
+class Progress:
+    """A line now and then on stderr for a big copy: an agent watching a silent copy for minutes could not tell it
+    from a hung one and gave up."""
+
+    def __init__(self, label, total, sink=None):
+        self.label, self.total, self.sink = label, total, sink or sys.stderr
+        self.shown = time.monotonic()
+
+    def __call__(self, done):
+        if self.total and self.total > 8 * CHUNK and time.monotonic() - self.shown >= 5:
+            self.shown = time.monotonic()
+            print('%s: %d / %d MB' % (self.label, done >> 20, self.total >> 20), file=self.sink, flush=True)
+
+
 def run(host, argv, cwd=None, out=None, err=None):
     """Run argv on host and stream its output here; returns its exit code."""
     out = out or sys.stdout.buffer
     err = err or sys.stderr.buffer
-    job = call(host, dict(op='exec_start', argv=argv, cwd=cwd))['job']
+    try:
+        job = call(host, dict(op='exec_start', argv=argv, cwd=cwd))['job']
+    except OSError as error:
+        # Not asked again: the command may have started, and a second start would run it twice.
+        raise ValueError('%s did not answer while starting %s (%s); it may or may not have run there, so check '
+                         'before running it again' % (host, argv[0], error or 'timed out')) from error
     got = {'out': 0, 'err': 0}
     wait = .1
     while True:
-        r = call(host, dict(op='exec_poll', job=job, out=got['out'], err=got['err']))
+        try:
+            r = call_again(host, dict(op='exec_poll', job=job, out=got['out'], err=got['err']))
+        except OSError as error:
+            raise ValueError('lost %s while %s ran (%s); it keeps running there (job %s), and the output above is '
+                             'all that came back' % (host, argv[0], error or 'timed out', job)) from error
         moved = False
         for stream, sink in (('out', out), ('err', err)):
             data = base64.b64decode(r[stream])
@@ -145,11 +184,14 @@ def get(host, src, dst):
     token, offset, size, mode = secrets.token_hex(4), 0, None, 0o644
     dst = Path(dst)
     part = dst.with_name('.' + dst.name + '.part-' + token)
+    progress = None
     with open(part, 'wb') as f:
         while size is None or offset < size:
-            r = call(host, dict(op='fget', path=src, offset=offset))
+            r = call_again(host, dict(op='fget', path=src, offset=offset))
             data = base64.b64decode(r['data'])
             size, mode = r['size'], r['mode']
+            progress = progress or Progress('sm cp %s:%s' % (host, src), size)
+            progress(offset + len(data))
             if not data:
                 break
             f.write(data)
@@ -163,12 +205,16 @@ def put(host, src, dst):
     token, offset = secrets.token_hex(4), 0
     src = Path(src)
     mode = src.stat().st_mode & 0o777
+    progress = Progress('sm cp %s:%s' % (host, dst), src.stat().st_size)
     with open(src, 'rb') as f:
         while True:
             data = f.read(CHUNK)
             final = len(data) < CHUNK
-            call(host, dict(op='fput', path=dst, offset=offset, data=base64.b64encode(data).decode(), token=token,
-                            final=final, mode=mode))
+            request = dict(op='fput', path=dst, offset=offset, data=base64.b64encode(data).decode(), token=token,
+                           final=final, mode=mode)
+            # The last piece also moves the file into place, which cannot be asked twice.
+            (call if final else call_again)(host, request)
             offset += len(data)
+            progress(offset)
             if final:
                 return offset

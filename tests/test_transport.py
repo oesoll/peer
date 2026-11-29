@@ -115,6 +115,53 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(there.stat().st_mode & 0o777, 0o750)
 
 
+    def test_a_lost_relay_answer_while_it_runs_is_asked_again(self):
+        real, lost = peer_remote.call, []
+        def flaky(host, request):
+            if request['op'] == 'exec_poll' and not lost:
+                lost.append(request)
+                raise TimeoutError('timed out')
+            return peer_remote.OPS[request['op']](request)
+        out = io.BytesIO()
+        with patch.object(peer_remote, 'call', side_effect=flaky), patch.object(peer_remote.time, 'sleep'):
+            code = peer_remote.run('there', ['sh', '-c', 'printf done'], out=out, err=io.BytesIO())
+        self.assertEqual((code, out.getvalue(), len(lost)), (0, b'done', 1))
+
+    def test_a_start_that_got_no_answer_says_it_may_have_run(self):
+        with patch.object(peer_remote, 'call', side_effect=TimeoutError('timed out')) as call, \
+                self.assertRaisesRegex(ValueError, 'may or may not have run there'):
+            peer_remote.run('there', ['make', 'deploy'], out=io.BytesIO(), err=io.BytesIO())
+        self.assertEqual(call.call_count, 1)  # never started twice
+
+    def test_a_piece_whose_answer_was_lost_is_sent_again_but_the_last_one_is_not(self):
+        src = Path(self.temp.name) / 'src.bin'
+        src.write_bytes(os.urandom(peer_remote.CHUNK + 7))
+        there = Path(self.temp.name) / 'far/dst.bin'
+        sent = []
+        def flaky(host, request):
+            sent.append(request['final'])
+            if sent == [False]:
+                raise TimeoutError('timed out')
+            return peer_remote.OPS[request['op']](request)
+        with patch.object(peer_remote, 'call', side_effect=flaky), patch.object(peer_remote.time, 'sleep'):
+            peer_remote.put('there', src, str(there))
+        self.assertEqual((sent, there.read_bytes()), ([False, False, True], src.read_bytes()))
+        small = Path(self.temp.name) / 'small.bin'; small.write_bytes(b'one piece, so it is the last')
+        with patch.object(peer_remote, 'call', side_effect=TimeoutError('timed out')) as call, \
+                self.assertRaises(TimeoutError):
+            peer_remote.put('there', small, str(there) + '.2')
+        self.assertEqual(call.call_count, 1)
+
+    def test_a_big_copy_says_how_far_it_got(self):
+        sink, now = io.StringIO(), [0]
+        with patch.object(peer_remote.time, 'monotonic', lambda: now[0]):
+            progress = peer_remote.Progress('sm cp there:f', 100 << 20, sink)
+            for at, done in ((6, 10), (7, 20), (13, 30)):
+                now[0] = at
+                progress(done << 20)
+        self.assertEqual(sink.getvalue().splitlines(), ['sm cp there:f: 10 / 100 MB', 'sm cp there:f: 30 / 100 MB'])
+
+
 class AttentionTests(unittest.TestCase):
     def test_app_socket_receives_unicode_and_the_return_address(self):
         with tempfile.TemporaryDirectory(prefix='attention-', dir='/tmp') as temp:
