@@ -118,6 +118,16 @@ def unattended_resume(args):
     return thread, [a for a in args if a not in BYPASS]
 
 
+def unattended_overrides(args):
+    """Server-side policy for a session started without approvals. The TUI's own flag reaches only the first thread:
+    when the TUI reconnects to this server (/restart), the thread falls back to the server's policy, so the server
+    needs the same one."""
+    prefix = args[:args.index('--')] if '--' in args else args
+    if BYPASS.intersection(prefix) or {'-y', '-ry', '-yr'}.intersection(prefix):
+        return ['-c', 'approval_policy="never"', '-c', 'sandbox_mode="danger-full-access"']
+    return []
+
+
 def tui_args(args, sock):
     """Codex's own arguments with --remote placed where that command reads it, or None to run Codex
     as is. A first word that is not a subcommand is the TUI's opening prompt."""
@@ -180,7 +190,7 @@ def main(args):
         sock = str(Path(temp) / 'c.sock')
         env = dict(agent_env(), PEER_CODEX_SOCKET=sock)
         server = subprocess.Popen([os.environ.get('PEER_CODEX_BIN', 'codex'), 'app-server', '--listen', 'unix://' + sock]
-                                  + config_overrides(args),
+                                  + config_overrides(args) + unattended_overrides(args),
                                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
