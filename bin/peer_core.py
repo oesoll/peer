@@ -446,21 +446,26 @@ def free_name(names, preferred, ident):
     return chosen
 
 
-def hand_over_sm_name(names, name, ident, process=None):
+def hand_over_sm_name(names, name, ident, process=None, replacing=False):
     """sm reuses a closed session's name, but that session's peer row kept it, so the new one became name-2 and mail
     for name went to the dead row. When sm's own record gives name to this session and the old owner has ended,
     the name moves here and the old row steps aside to name-N.
 
     The same running agent in a new conversation (/clear, /resume: same pid and start time, the old one ended)
     takes its name along too. sm's record still names the old conversation then and the process is alive, so
-    neither test above held, and mail for the name waited on the ended conversation for good."""
+    neither test above held, and mail for the name waited on the ended conversation for good.
+
+    `replacing`: this conversation's SessionStart said it replaced the previous one (/clear, /resume). Then the
+    agent's other row is that previous conversation even when its SessionEnd hook has not landed: the hook has a
+    short deadline, a loaded machine missed it, and the agent went on as NAME-2 while replies to NAME sat with the
+    cleared conversation (two reports, the second held six replies for 17 hours)."""
     owner = names.get(name)
     if not owner or owner == ident:
         return
     file = path('sessions', owner)
     row = read(file)
-    same_agent = process and row and row.get('state') == 'gone' and row.get('kind') == ident.partition(':')[0] \
-        and row.get('process') == process
+    same_agent = process and row and (row.get('state') == 'gone' or replacing) \
+        and row.get('kind') == ident.partition(':')[0] and row.get('process') == process
     # Started again under the name it asked for (PEER_NAME=review peer run codex, after the last one was closed):
     # without sm there is no record to say so, and the new session became review-2 while `peer say review` waited
     # on the closed one. Mail already sent stays with the conversation it was sent to.
@@ -474,11 +479,13 @@ def hand_over_sm_name(names, name, ident, process=None):
     if row:
         row['name'] = free_name(names, name, None)
         names[row['name']] = owner
+        if same_agent and row.get('state') != 'gone':
+            row.update(state='gone', reason='conversation-replaced')
         write(file, row)
     del names[name]
 
 
-def claim_name(ident, preferred, explicit=False, rename=False, process=None):
+def claim_name(ident, preferred, explicit=False, rename=False, process=None, replacing=False):
     file = root() / 'names.json'
     with lock(file, .02):
         names = read(file)
@@ -488,7 +495,7 @@ def claim_name(ident, preferred, explicit=False, rename=False, process=None):
         if previous == preferred:
             return previous
         preferred = valid_name(preferred)
-        hand_over_sm_name(names, preferred, ident, process)
+        hand_over_sm_name(names, preferred, ident, process, replacing)
         chosen = preferred
         n = 2
         while chosen in names and names[chosen] != ident:
@@ -566,18 +573,21 @@ def observe(event, kind):
         cwd = event.get('cwd') or os.getcwd()
         base = clean_name(Path(cwd).name) or 'agent'
         name = old.get('name')
+        replacing = event.get('hook_event_name') == 'SessionStart' and event.get('source') in ('clear', 'resume')
         # One look at the pane label per session; a name someone chose (peer name, PEER_NAME) stays.
         if not name or not (old.get('named') or old.get('label_checked')):
             label = None if os.environ.get('PEER_NAME') else pane_label()
             preferred = clean_name(os.environ.get('PEER_NAME')) or label or base[:45] + '-' + kind
             if not name or label:
-                name = claim_name(ident, preferred, rename=bool(name), process=agent)
+                name = claim_name(ident, preferred, rename=bool(name), process=agent, replacing=replacing)
         # sm passes the session's name as PEER_NAME. It wins over a name this session picked up on its own
         # (e.g. its last hook in another terminal before sm resumed it), but never over one chosen with `peer name`.
         wanted = clean_name(os.environ.get('PEER_NAME'))
-        if wanted and name != wanted and not old.get('chosen'):
+        # A conversation that is ending never takes a name back: its SessionEnd can land after /clear handed the
+        # name to the conversation that replaced it.
+        if wanted and name != wanted and not old.get('chosen') and state[0] != 'gone':
             try:
-                name = claim_name(ident, wanted, rename=True, process=agent)
+                name = claim_name(ident, wanted, rename=True, process=agent, replacing=replacing)
             except ValueError:
                 pass
         now = time.time()

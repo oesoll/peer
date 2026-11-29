@@ -867,6 +867,23 @@ class PeerTests(unittest.TestCase):
             self.assertEqual(self.observe(sid='after')['name'], 'lead')
             self.assertEqual(c.session(old['id'])['name'], 'lead-2')
 
+    def test_a_cleared_conversation_takes_its_name_when_session_end_is_late(self):
+        """/clear on a loaded machine: the old conversation's SessionEnd lands after the new one's SessionStart (or
+        never), so the old row still looks alive when the new one asks for the name."""
+        folder, layer = self.fake_sm()
+        (folder / 'sessions/lead.json').write_text(json.dumps(dict(name='lead', session='before')))
+        with patch.object(c, 'sm', return_value=layer), patch.dict(os.environ, PEER_NAME='lead'):
+            old = self.observe(sid='before')
+            self.assertEqual(self.observe(sid='after', source='clear')['name'], 'lead')
+            self.assertEqual(c.session(old['id'])['name'], 'lead-2')
+            self.assertEqual(c.session(old['id'])['state'], 'gone')
+            self.observe(event='SessionEnd', sid='before')  # late: it does not take the name back
+            self.assertEqual(c.session(old['id'])['name'], 'lead-2')
+            self.assertEqual(self.observe('Stop', sid='after')['name'], 'lead')
+            # Another conversation started in the same process (an in-process teammate) is not a replacement.
+            self.assertEqual(self.observe(sid='teammate', source='startup')['name'], 'lead-3')
+            self.assertEqual(c.session(c.session_key('claude', 'after'))['name'], 'lead')
+
     def test_fine_tabs_get_their_titles_as_names(self):
         self.engine_file(sid='tabsid')
         old = self.observe(sid='autoname')  # registered by the hook under a folder name
