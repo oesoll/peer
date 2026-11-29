@@ -52,11 +52,29 @@ def reclaim_sm_name(ident, name, previous):
         return name
 
 
+# Age-based /tmp cleaners (a tmpfs sweep, systemd-tmpfiles, macOS's daily clean) delete a socket nobody modifies. The
+# app-server keeps listening on the deleted path and mail to it fails until a restart, which a Codex idle for half a
+# day met on a machine that sweeps /tmp every 12 h. Touching it now and then keeps it young.
+TOUCH_EVERY = 600
+
+
+def keep_fresh(endpoint, touched):
+    if time.time() - touched < TOUCH_EVERY:
+        return touched
+    try:
+        os.utime(endpoint)
+    except OSError:
+        pass
+    return time.time()
+
+
 def watch(server, endpoint, stopped):
+    touched = 0
     while not stopped.is_set() and server.poll() is None:
         try:
             with CodexClient(endpoint) as client:
                 while not stopped.is_set() and server.poll() is None:
+                    touched = keep_fresh(endpoint, touched)
                     for sid in client.call('thread/loaded/list', {}).get('data', []):
                         thread = client.call('thread/read', {'threadId': sid})['thread']
                         # The TUI also loads ephemeral helper threads (no rollout file). Naming them

@@ -312,6 +312,32 @@ class PeerTests(unittest.TestCase):
         self.assertFalse(run.called)
         self.assertEqual(c.receipt(req['id'])['stage'], 'held')
 
+    def test_codex_whose_socket_was_deleted_holds_mail_with_what_to_do(self):
+        row = self.observe()
+        row.update(kind='codex', codex_socket=str(Path(self.temp.name) / 'gone.sock'), state='idle')
+        c.write(c.path('sessions', row['id']), row)
+        req, _ = self.message(row)
+        with patch.object(d, 'CodexClient') as client:
+            d.attempt(c.mail_path(row['id'], req['id']))
+        client.assert_not_called()
+        rec = c.receipt(req['id'])
+        self.assertEqual(rec['stage'], 'held')
+        self.assertIn('sm resume %s' % row['name'], rec['reason'])
+        self.assertNotIn('FileNotFoundError', rec['reason'])
+
+    def test_codex_watch_keeps_its_socket_young_for_tmp_cleaners(self):
+        import peer_codex
+        sock = Path(self.temp.name) / 'c.sock'
+        sock.write_text('')
+        os.utime(sock, (1, 1))
+        self.assertGreater(peer_codex.keep_fresh(str(sock), 0), 0)
+        self.assertGreater(sock.stat().st_mtime, time.time() - 60)
+        os.utime(sock, (1, 1))
+        recent = time.time()
+        self.assertEqual(peer_codex.keep_fresh(str(sock), recent), recent)  # not again within TOUCH_EVERY
+        self.assertEqual(sock.stat().st_mtime, 1)
+        peer_codex.keep_fresh(str(Path(self.temp.name) / 'missing.sock'), 0)  # a socket already gone: no error
+
     def test_host_spoof_refused(self):
         row = self.observe()
         with self.assertRaisesRegex(ValueError, 'authenticated transport'):

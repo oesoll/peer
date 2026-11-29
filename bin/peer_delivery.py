@@ -265,6 +265,14 @@ def attempt(file):
                 omo_deliver(row, mail)
                 return
             if row['kind'] == 'codex' and row.get('codex_socket'):
+                if not Path(row['codex_socket']).exists():
+                    # The Codex runs on but its private socket was deleted, as an age-based /tmp cleaner does to a
+                    # file nobody modifies. Nothing reaches it until it restarts, and a bare FileNotFoundError told
+                    # senders neither that nor what to do. The worker retries, so a restart delivers this.
+                    update_receipt(mail['id'], stage='held', reason="its Codex is running but its app-server socket "
+                                   "is gone (deleted from /tmp); restarting it (sm stop %s && sm resume %s) delivers this"
+                                   % (row['name'], row['name']))
+                    return
                 result = codex_send(row, mail)
                 if result:
                     update_receipt(mail['id'], stage=result[0], reason=result[1])
