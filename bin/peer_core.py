@@ -206,8 +206,22 @@ def hold_fields():
     """sm session facts every registration path records (Claude hook, Codex app-server watch): the holder
     socket to attach to, who started it, and whether the user placed it on screen."""
     env = os.environ
-    return dict(hold=env.get('PEER_HOLD_SOCK'), parent=env.get('PEER_PARENT'),
+    return dict(hold=env.get('PEER_HOLD_SOCK'), parent=sm_parent(env),
                 visible=bool(env.get('SM_PANE_ID') or env.get('PEER_VISIBLE') == '1' or not env.get('PEER_HOLD_SOCK')))
+
+
+def sm_parent(env=os.environ):
+    """Who leads this session. `sm reparent` hands a running session to another lead without restarting it, so
+    sm's record of it wins over PEER_PARENT, which the process got when it started (11/29 sm feedback: moving a Sol
+    worker under a new lead took a hand-edited record and a restart)."""
+    if env.get('PEER_HOLD_SOCK') and env.get('PEER_NAME'):
+        try:
+            entry = sm_entry(env['PEER_NAME'])
+        except Exception:  # noqa: BLE001 - a broken session layer must not stop the hook
+            entry = {}
+        if entry.get('hold') == env['PEER_HOLD_SOCK'] and 'parent' in entry:
+            return entry['parent']
+    return env.get('PEER_PARENT')
 
 
 def session_key(kind, sid):
