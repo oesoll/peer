@@ -68,13 +68,35 @@ def keep_fresh(endpoint, touched):
     return time.time()
 
 
+# How often to look. A turn in progress is watched closely (its end delivers waiting mail and tells a waiting lead);
+# a Codex that sits idle is looked at less. Thirty idle Codex polled at 0.3 s each, and rewrote their rows each time,
+# took about a fifth of the Mac's CPU while nothing happened (12/01 sm feedback). Idle → working shows up within IDLE_POLL.
+BUSY_POLL, IDLE_POLL, SETTLE = .3, 2.0, 15
+HEARTBEAT = 30  # an unchanged row is still rewritten this often, so `observed` says it is alive
+
+
+def poll_interval(states, changed, now):
+    """BUSY_POLL while any thread works or waits on its user, or just changed; otherwise IDLE_POLL."""
+    if any(s in ('working', 'blocked') for s in states) or now - changed < SETTLE:
+        return BUSY_POLL
+    return IDLE_POLL
+
+
+def unchanged(previous, row, now):
+    """Nothing but the time of the look differs from what is on disk, and that was written recently."""
+    same = {k: v for k, v in row.items() if k != 'observed'} == {k: v for k, v in previous.items() if k != 'observed'}
+    return same and now - (previous.get('observed') or 0) < HEARTBEAT
+
+
 def watch(server, endpoint, stopped):
     touched = 0
+    changed = time.monotonic()
     while not stopped.is_set() and server.poll() is None:
         try:
             with CodexClient(endpoint) as client:
                 while not stopped.is_set() and server.poll() is None:
                     touched = keep_fresh(endpoint, touched)
+                    states = []
                     for sid in client.call('thread/loaded/list', {}).get('data', []):
                         thread = client.call('thread/read', {'threadId': sid})['thread']
                         # The TUI also loads ephemeral helper threads (no rollout file). Naming them
@@ -87,6 +109,7 @@ def watch(server, endpoint, stopped):
                         state = {'idle':'idle','active':'working','systemError':'error','notLoaded':'gone'}.get(status['type'], 'unknown')
                         if flags:
                             state = 'blocked'
+                        states.append(state)
                         file = path('sessions', ident)
                         before = read(file).get('state')
                         # A turn just ended, or the thread just entered an error: ask how. Polling only at these
@@ -111,15 +134,17 @@ def watch(server, endpoint, stopped):
                                        since=previous.get('since', now) if previous.get('state') == state else now,
                                        observed=now, codex_socket=endpoint, codex_home=os.environ.get('CODEX_HOME', str(Path.home()/'.codex')),
                                        tmux_socket=os.environ.get('TMUX','').split(',')[0], **hold_fields())
-                            # This row is rewritten every 0.3 s. Losing `chosen` let the next hook put PEER_NAME back
-                            # over a name set with `peer name`.
+                            # Losing `chosen` here let the next hook put PEER_NAME back over a name set with `peer name`.
                             row.update({k: previous[k] for k in ('named', 'chosen', 'fine_named') if previous.get(k)})
-                            write(file, row)
+                            if not unchanged(previous, row, now):
+                                if previous.get('state') != row['state']:
+                                    changed = time.monotonic()
+                                write(file, row)
                             if failed:
                                 record_turn_failure(row)
                         if failed:
                             from peer_delivery import start_worker
                             start_worker()
-                    stopped.wait(.3)
+                    stopped.wait(poll_interval(states, changed, time.monotonic()))
         except Exception:
             stopped.wait(.5)

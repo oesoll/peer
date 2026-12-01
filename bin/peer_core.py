@@ -96,7 +96,11 @@ def read(file):
 
 def write(file, data):
     file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, temp = tempfile.mkstemp(dir=file.parent)
+    try:
+        fd, temp = tempfile.mkstemp(dir=file.parent)
+    except FileNotFoundError:  # the worker pruned an empty mailbox between the two calls
+        file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temp = tempfile.mkstemp(dir=file.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
             json.dump(data, stream, ensure_ascii=False)

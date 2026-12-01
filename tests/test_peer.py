@@ -338,6 +338,52 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(sock.stat().st_mtime, 1)
         peer_codex.keep_fresh(str(Path(self.temp.name) / 'missing.sock'), 0)  # a socket already gone: no error
 
+    def test_a_send_the_engine_never_answered_closes_and_stops_holding_the_worker(self):
+        row = self.observe()
+        req, _ = self.message(row)
+        file = c.mail_path(row['id'], req['id'])
+        c.update_receipt(req['id'], stage='uncertain', reason='timeout')
+        d.settle_accepted(file)
+        self.assertTrue(file.exists())  # recent: it may still show up
+        rec = c.read(c.path('receipts', req['id'])); rec['updated'] -= d.ACCEPTED_TTL + 1
+        c.write(c.path('receipts', req['id']), rec)
+        d.settle_accepted(file)
+        self.assertFalse(file.exists())
+        self.assertIn('may or may not have arrived', c.receipt(req['id'])['reason'])
+        self.assertEqual(c.receipt(req['id'])['stage'], 'uncertain')
+
+    def test_empty_mailboxes_go_and_a_sender_still_finds_its_box(self):
+        mail = c.root() / 'mail'
+        old, fresh, full = mail / 'old', mail / 'fresh', mail / 'full'
+        for box in (old, fresh, full):
+            box.mkdir(parents=True)
+        (full / 'm.json').write_text('{}')
+        for box in (old, full):
+            os.utime(box, (1, 1))
+        d.prune_mailboxes()
+        self.assertEqual(sorted(p.name for p in mail.iterdir()), ['fresh', 'full'])
+        real = tempfile.mkstemp
+        def pruned_meanwhile(dir=None, **kw):
+            if not hasattr(pruned_meanwhile, 'done'):
+                pruned_meanwhile.done = True
+                os.rmdir(dir)
+                raise FileNotFoundError(dir)
+            return real(dir=dir, **kw)
+        with patch.object(c.tempfile, 'mkstemp', pruned_meanwhile):
+            c.write(fresh / 'x.json', {'a': 1})
+        self.assertEqual(c.read(fresh / 'x.json'), {'a': 1})
+
+    def test_an_idle_codex_is_looked_at_less_and_its_row_not_rewritten(self):
+        import peer_codex
+        self.assertEqual(peer_codex.poll_interval(['idle'], changed=0, now=100), peer_codex.IDLE_POLL)
+        self.assertEqual(peer_codex.poll_interval(['working'], changed=0, now=100), peer_codex.BUSY_POLL)
+        self.assertEqual(peer_codex.poll_interval(['blocked'], changed=0, now=100), peer_codex.BUSY_POLL)
+        self.assertEqual(peer_codex.poll_interval(['idle'], changed=95, now=100), peer_codex.BUSY_POLL)  # just finished
+        row = dict(state='idle', name='cx', observed=100)
+        self.assertTrue(peer_codex.unchanged(dict(row, observed=90), row, now=100))
+        self.assertFalse(peer_codex.unchanged(dict(row, observed=90, state='working'), row, now=100))
+        self.assertFalse(peer_codex.unchanged(dict(row, observed=60), row, now=100))  # heartbeat
+
     def test_host_spoof_refused(self):
         row = self.observe()
         with self.assertRaisesRegex(ValueError, 'authenticated transport'):

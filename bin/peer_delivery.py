@@ -337,12 +337,35 @@ ACCEPTED_TTL = 300  # an engine took it but left no transcript evidence; stop ho
 
 def settle_accepted(file):
     """Close a message the engine accepted long ago without evidence (a transcript line we could
-    not match). Its body must not sit on disk, and it must not keep the worker up."""
+    not match). Its body must not sit on disk, and it must not keep the worker up.
+
+    A send the engine never answered (uncertain: a Codex timeout) or one cut off midway (sending) closes the same
+    way. Nothing ever settled those: two from 11/30 kept the worker polling for a day (12/01 sm feedback)."""
     mail = read(file)
     rec = receipt(mail.get('id', '')) if mail else {}
-    if rec.get('stage') == 'accepted' and time.time() - rec.get('updated', time.time()) > ACCEPTED_TTL:
-        update_receipt(mail['id'], reason='handed to the engine; no transcript evidence')
+    if rec.get('stage') in ('accepted', 'uncertain', 'sending') \
+            and time.time() - rec.get('updated', time.time()) > ACCEPTED_TTL:
+        why = 'handed to the engine; no transcript evidence' if rec['stage'] == 'accepted' else \
+            'the engine did not answer the send (%s); it may or may not have arrived' % (rec.get('reason') or rec['stage'])
+        update_receipt(mail['id'], reason=why)
         file.unlink(missing_ok=True)
+
+
+def prune_mailboxes(quiet=60):
+    """Remove empty mailboxes. One stays behind for every session that ever got mail, and the worker listed all of
+    them four times a second (220 empty of 223 on the Mac, 12/01). Only ones untouched for a minute: a sender may be
+    about to write into it (peer_core.write makes it again if it went)."""
+    now = time.time()
+    try:
+        boxes = list(os.scandir(root() / 'mail'))
+    except OSError:
+        return
+    for box in boxes:
+        try:
+            if box.is_dir() and now - box.stat().st_mtime > quiet:
+                os.rmdir(box.path)  # refuses unless empty
+        except OSError:
+            pass
 
 
 def code_stamp():
@@ -405,12 +428,20 @@ def work(once=False):
             write(root() / 'worker.json', process(os.getpid()))
             idle = time.monotonic()
             stamp = code_stamp()
+            pruned = time.monotonic()
+            checked = pruned - RETRY_AFTER  # look once at the start, then every RETRY_AFTER
             due = {}   # mail file -> when to try it again; new mail goes at once, mail that could not go waits
             seen = {}  # session -> transcript (size, mtime) when last searched for evidence
             while True:
-                if code_stamp() != stamp:
-                    restart = any((root() / 'mail').glob('*/*.json'))
-                    return
+                # A new peer is installed rarely; looking for it every tick was a third of an idle tick.
+                if time.monotonic() - checked >= RETRY_AFTER:
+                    checked = time.monotonic()
+                    if code_stamp() != stamp:
+                        restart = any((root() / 'mail').glob('*/*.json'))
+                        return
+                if time.monotonic() - pruned >= 60:
+                    pruned = time.monotonic()
+                    prune_mailboxes()
                 notify_turn_failures()
                 files = list((root() / 'mail').glob('*/*.json'))
                 now = time.monotonic()
