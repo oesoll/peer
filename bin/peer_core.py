@@ -16,13 +16,17 @@ import sys
 import tempfile
 import time
 
+@functools.lru_cache(maxsize=1)
+def darwin_proc_pidinfo():
+    return ctypes.CDLL('/usr/lib/libproc.dylib').proc_pidinfo
+
+
 def process(pid):
     """PID + kernel start time prevents stale observations after PID reuse."""
     try:
         if sys.platform == 'darwin':
             buf = ctypes.create_string_buffer(136)
-            lib = ctypes.CDLL('/usr/lib/libproc.dylib')
-            if lib.proc_pidinfo(int(pid), 3, 0, buf, 136) != 136:
+            if darwin_proc_pidinfo()(int(pid), 3, 0, buf, 136) != 136:
                 return None
             data = buf.raw
             return {'pid': int(pid), 'parent': struct.unpack_from('I', data, 16)[0],
@@ -364,7 +368,8 @@ def adopt_fine_tabs(tabs, live=None):
         ident = session_key(kind, sid)
         file = path('sessions', ident)
         with lock(file, .05):
-            row = read(file)
+            previous = read(file)
+            row = dict(previous)
             target = 'fine:' + str(tab['id']).lower()
             if not row or not alive(row):
                 hit = live.get(sid) if kind == 'claude' else codex_process(sid)
@@ -390,25 +395,32 @@ def adopt_fine_tabs(tabs, live=None):
                     pass
             elif not row.get('name'):
                 row['name'] = claim_name(ident, (title_name(row['title'] or '', kind) or 'fine') + '-' + kind)
-            write(file, row)
+            if row != previous:
+                write(file, row)
 
 
-def asleep(row):
-    """sm put this session to sleep (idle past its prompt cache); it wakes on the next message or open."""
-    return bool(row.get('hold') and not alive(row) and sm_entry(row.get('name')).get('slept'))
+def asleep(row, running=None):
+    """sm put this session to sleep. A message or opening the holder wakes it."""
+    if not row.get('hold'):
+        return False
+    if running is None:
+        running = alive(row)
+    return not running and bool(sm_entry(row.get('name')).get('slept'))
 
 
 def public(row):
     fields = ('id', 'session', 'name', 'kind', 'host', 'cwd', 'title', 'target', 'state', 'reason', 'since', 'observed', 'tmux_socket',
               'hold', 'parent', 'visible')
     out = {k: row.get(k) for k in fields}
-    if asleep(row):
-        out.update(state='idle', reason='asleep')  # to everyone else it is simply idle; a message wakes it
-    elif not alive(row):
+    running = alive(row)
+    if asleep(row, running):
+        out.update(state='idle', reason='asleep')
+    elif not running:
         out.update(state='gone', reason='process-ended')
-    waiting = read(path('waiting', row['id']))
-    if out['state'] not in ('blocked', 'gone', 'error') and waiting.get('until', 0) > time.time() and alive(waiting):
-        out.update(state='waiting-on', waiting_on=waiting['name'], since=waiting['since'])
+    if out['state'] not in ('blocked', 'gone', 'error'):
+        waiting = read(path('waiting', row['id']))
+        if waiting.get('until', 0) > time.time() and alive(waiting):
+            out.update(state='waiting-on', waiting_on=waiting['name'], since=waiting['since'])
     return out
 
 

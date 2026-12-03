@@ -18,12 +18,12 @@ from peer_transport import BIN, hosts, inventory, remote
 
 
 def local_inventory():
+    live = claude_processes()
     tabs = fine_tabs()
     if tabs:
-        adopt_fine_tabs(tabs)
+        adopt_fine_tabs(tabs, live)
     raw = sessions()
-    live = claude_processes() if any(r.get('kind') == 'claude' and not alive(r) for r in raw) else {}
-    raw = [revive(row, live) for row in raw]
+    raw = [revive(row, live) if row.get('kind') == 'claude' and row['session'] in live else row for row in raw]
     rows = [public(row) for row in raw]
     sockets = {row.get('tmux_socket') for row in rows if str(row.get('target', '')).startswith('%')}
     for sock in sockets:
@@ -45,7 +45,12 @@ def local_inventory():
                 group, window, pane = places[row['target']]
                 row.update(group=group, window=int(window), pane=int(pane))
     for row, original in zip(rows, raw):
-        row['route'] = delivery_route(original)
+        # Only Claude sessions in its live process registry can have a native inbox.
+        # Historical rows stay in --all without rereading settings and probing a socket for each.
+        if original.get('kind') == 'claude' and original['session'] not in live and row['state'] == 'gone':
+            row['route'] = 'hook-only'
+        else:
+            row['route'] = delivery_route(original)
         place = str(row.get('target') or '')
         row.setdefault('group', 'Fine' if place.startswith('fine:') else 'sm' if place.startswith('sm:')
                        else 'background' if place.startswith('hold:') else 'no tmux')
@@ -157,11 +162,12 @@ def short_path(path):
 def list_peers(query='', show_all=False, as_json=False):
     rows, errors = all_peers()
     current = me(False)
-    own = next((r for r in rows if current and r['id'] == current['id'] and r['host'] == host()), {})
+    local_host = host()
+    own = next((r for r in rows if current and r['id'] == current['id'] and r['host'] == local_host), {})
     cwd = own.get('cwd') or os.getcwd()
     contacts = read(root() / 'contacts.json')
     def rank(row):
-        same = row['host'] == host() and own.get('group') not in (None, 'no tmux', 'Fine') and row.get('group') == own.get('group')
+        same = row['host'] == local_host and own.get('group') not in (None, 'no tmux', 'Fine') and row.get('group') == own.get('group')
         try:
             common = os.path.commonpath([cwd, row.get('cwd') or '/'])
         except ValueError:

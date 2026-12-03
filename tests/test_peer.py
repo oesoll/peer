@@ -175,6 +175,14 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(c.session(row['id'])['process'], self.agent)
         self.assertGreaterEqual(back['since'], row['since'])
 
+    def test_listing_keeps_ended_sessions_without_probing_their_native_inboxes(self):
+        self.dead_session('archived')
+        with patch.object(cli, 'fine_tabs', return_value=[]), patch.object(cli, 'claude_processes', return_value={}), \
+                patch.object(cli, 'claude_native', side_effect=AssertionError('inbox of a dead process')):
+            listed = cli.local_inventory()
+        self.assertEqual([(r['session'], r['state'], r['route']) for r in listed],
+                         [('archived', 'gone', 'hook-only')])
+
     def test_receive_and_worker_rediscover_resumed_recipient(self):
         row = self.dead_session()
         request, held = self.message(row)
@@ -973,6 +981,9 @@ class PeerTests(unittest.TestCase):
                                 sessionId='finesm', running=True)], live={})
         after = c.session(held['id'])
         self.assertEqual((after['name'], after['title']), ('fine-718a8b4e', 'Trip planning'))
+        with patch.object(c, 'write', side_effect=AssertionError('unchanged tab rewritten')):
+            c.adopt_fine_tabs([dict(id='718A8B4E-0000-0000-0000-000000000000', name='Trip planning',
+                                    harness='claude', sessionId='finesm', running=True)], live={})
         with patch.object(cli, 'all_peers', return_value=([c.public(after)], [])):
             self.assertEqual(cli.resolve('Trip-planning')['id'], held['id'])
 
