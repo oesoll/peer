@@ -720,6 +720,10 @@ class PeerTests(unittest.TestCase):
             self.assertEqual((claude / 'settings.json').read_text(), once)  # idempotent
             self.assertTrue(setup.hooks_installed(claude / 'settings.json', 'claude'))
             self.assertNotIn('crossSessionInbound', json.loads(once))  # only with --accept-inbound
+            # A Claude tool call is refused when its PreToolUse hook is slow: peer hooks only the question tools there.
+            groups = json.loads(once)['hooks']
+            self.assertEqual([g.get('matcher') for g in groups['PreToolUse']], ['AskUserQuestion|request_user_input'])
+            self.assertEqual([g.get('matcher') for g in groups['PostToolUse']], [None])
             setup.install(['uninstall'])
         self.assertEqual(json.loads((claude / 'settings.json').read_text()), mine)
         self.assertFalse((self.root / 'no-codex').exists())  # no Codex, nothing created

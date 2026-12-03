@@ -15,6 +15,10 @@ MARKER = 'peer-hook'
 CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest',
                  'Notification', 'Stop', 'StopFailure', 'SessionEnd']
 CODEX_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'SessionEnd', 'Interrupt']
+# Claude refuses a tool call whose PreToolUse hook does not finish in time. peer needs PreToolUse only to see a question
+# tool (it marks the session blocked); every other tool is "working", which PostToolUse and UserPromptSubmit already
+# say. On a Mac swapping hard, Python took 4-13 s to start and ordinary calls were refused (12/03: 14 in an hour).
+CLAUDE_MATCHERS = {'PreToolUse': 'AskUserQuestion|request_user_input'}
 
 
 def claude_dir():
@@ -50,7 +54,7 @@ def save_text(path, text):
     return True
 
 
-def set_hooks(path, kind, events, remove=False):
+def set_hooks(path, kind, events, remove=False, matchers=None):
     data = read(path) if path.exists() else {}
     hooks = data.setdefault('hooks', {})
     for event in list(hooks):
@@ -65,7 +69,10 @@ def set_hooks(path, kind, events, remove=False):
             hooks.pop(event)
     if not remove:
         for event in events:
-            hooks.setdefault(event, []).append({'hooks': [{'type': 'command', 'command': hook_command(kind), 'timeout': 3}]})
+            group = {'hooks': [{'type': 'command', 'command': hook_command(kind), 'timeout': 3}]}
+            if (matchers or {}).get(event):
+                group = dict(matcher=matchers[event], **group)
+            hooks.setdefault(event, []).append(group)
     if not hooks:
         data.pop('hooks')
     return save(path, data)
@@ -170,7 +177,7 @@ def install(argv):
     accept = '--accept-inbound' in argv
     alias = '--codex-alias' in argv
     changed = []
-    if set_hooks(claude_dir() / 'settings.json', 'claude', CLAUDE_EVENTS, remove):
+    if set_hooks(claude_dir() / 'settings.json', 'claude', CLAUDE_EVENTS, remove, CLAUDE_MATCHERS):
         changed.append(str(claude_dir() / 'settings.json'))
     if codex_dir().exists() and set_hooks(codex_dir() / 'hooks.json', 'codex', CODEX_EVENTS, remove):
         changed.append(str(codex_dir() / 'hooks.json'))
