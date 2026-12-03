@@ -392,6 +392,20 @@ class PeerTests(unittest.TestCase):
         self.assertFalse(peer_codex.unchanged(dict(row, observed=90, state='working'), row, now=100))
         self.assertFalse(peer_codex.unchanged(dict(row, observed=60), row, now=100))  # heartbeat
 
+    def test_me_is_the_conversation_still_going_in_this_process(self):
+        me = c.process(os.getpid())
+        chain = [me]
+        def row(sid, state, observed):
+            data = dict(id='codex:' + sid, session=sid, kind='codex', name='lead-' + sid, state=state, observed=observed, process=me)
+            c.write(c.path('sessions', 'codex:' + sid), data)
+        row('a-ended', 'gone', 300)       # sorts first by name and was seen last: still not who this is
+        row('b-current', 'working', 200)
+        row('c-older', 'idle', 100)
+        with patch.object(c, 'ancestry', return_value=chain):
+            self.assertEqual(c.me()['session'], 'b-current')
+            c.write(c.path('sessions', 'codex:b-current'), dict(c.session('codex:b-current'), state='gone'))
+            self.assertEqual(c.me()['session'], 'c-older')
+
     def test_host_spoof_refused(self):
         row = self.observe()
         with self.assertRaisesRegex(ValueError, 'authenticated transport'):
