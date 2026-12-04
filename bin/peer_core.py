@@ -429,8 +429,8 @@ def me(required=True):
     matches = [row for row in sessions() if row.get('process') in chain and alive(row)]
     # The nearest harness wins if an agent runs another agent as a tool. One process can hold several conversations:
     # a Codex app-server keeps the threads it ran before /new or a resume, and a Claude keeps the one it /clear-ed. Those
-    # ended ones live as long as the process, and the first by file name won: `peer me` in fishing-codex-4 answered
-    # fishing-codex-4-15, so its messages went out signed with an ended name and replies went there (12/03 sm feedback).
+    # ended ones live as long as the process, and the first by file name won: `peer me` in a Codex answered the name of
+    # a conversation it had ended, so its messages went out signed with that name and replies went there (12/03).
     # The conversation still going wins, then the one seen last.
     if matches:
         return min(matches, key=lambda row: (chain.index(row['process']), row.get('state') == 'gone', -(row.get('observed') or 0)))

@@ -91,7 +91,7 @@ def unchanged(previous, row, now):
 def watch(server, endpoint, stopped, unattended=False):
     """unattended: this Codex was started without approvals (-y). The row says so, and mail starts its turns with that
     policy: a thread the TUI opens itself after a remote resume (/new, a new conversation) takes the TUI's own default
-    instead, asks before every command and sits on that screen with nobody to answer (12/04 fishing-codex-4)."""
+    instead, asks before every command and sits on that screen with nobody to answer (12/04)."""
     touched = 0
     changed = time.monotonic()
     while not stopped.is_set() and server.poll() is None:
