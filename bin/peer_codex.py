@@ -88,7 +88,10 @@ def unchanged(previous, row, now):
     return same and now - (previous.get('observed') or 0) < HEARTBEAT
 
 
-def watch(server, endpoint, stopped):
+def watch(server, endpoint, stopped, unattended=False):
+    """unattended: this Codex was started without approvals (-y). The row says so, and mail starts its turns with that
+    policy: a thread the TUI opens itself after a remote resume (/new, a new conversation) takes the TUI's own default
+    instead, asks before every command and sits on that screen with nobody to answer (12/04 fishing-codex-4)."""
     touched = 0
     changed = time.monotonic()
     while not stopped.is_set() and server.poll() is None:
@@ -133,6 +136,7 @@ def watch(server, endpoint, stopped):
                                        reason=','.join(flags) or why or (previous.get('reason') if state == previous.get('state') == 'error' else None) or 'app-server',
                                        since=previous.get('since', now) if previous.get('state') == state else now,
                                        observed=now, codex_socket=endpoint, codex_home=os.environ.get('CODEX_HOME', str(Path.home()/'.codex')),
+                                       unattended=unattended,
                                        tmux_socket=os.environ.get('TMUX','').split(',')[0], **hold_fields())
                             # Losing `chosen` here let the next hook put PEER_NAME back over a name set with `peer name`.
                             row.update({k: previous[k] for k in ('named', 'chosen', 'fine_named') if previous.get(k)})

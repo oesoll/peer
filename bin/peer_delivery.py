@@ -47,11 +47,16 @@ def receive(request, source_host):
                 start_worker()  # a retry of waiting mail: the worker may have exited since
             return previous  # transport retry is idempotent
         now = time.time()
-        stage = 'held' if public(recipient)['state'] in ('blocked', 'gone', 'unknown') else 'queued'
+        state = public(recipient)['state']
+        stage = 'held' if state in ('blocked', 'gone', 'unknown') else 'queued'
         mail = dict(id=ident, recipient=recipient['id'], sender=sender, body=request['body'], created=now,
                     reply_to=request.get('reply_to'), ask=bool(request.get('ask')))
         rec = {k: v for k, v in mail.items() if k != 'body'}
         rec.update(stage=stage, updated=now, route=None, body_hash=hashlib.sha256(request['body'].encode()).hexdigest())
+        if stage == 'held':
+            # Say why at once: `peer say` prints this receipt, and a bare "held" left the sender to look it up with
+            # peer receipt while the recipient sat on an approval screen (12/04 sm feedback).
+            rec['reason'] = HELD[state]
         write(mail_path(recipient['id'], ident), mail)
         write(path('receipts', ident), rec)
         # Replies to a live ask are consumed by its waiting CLI, never injected
@@ -154,6 +159,10 @@ def codex_send(row, mail):
             client.call('turn/steer', params)
             mark_delivered(mail, 'codex-steer', 'app-server accepted active turn input')
         elif state['type'] == 'idle':
+            if row.get('unattended'):
+                # The policy it was started with, for this turn and the ones after: Codex keeps a turn's policy on the
+                # thread. A thread the TUI opened after a remote resume has the TUI's default and would ask instead.
+                params.update(approvalPolicy='never', sandboxPolicy={'type': 'dangerFullAccess'})
             update_receipt(mail['id'], stage='sending', route='codex-start')
             client.call('turn/start', params)
             mark_delivered(mail, 'codex-start', 'app-server started turn')

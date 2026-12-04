@@ -406,6 +406,39 @@ class PeerTests(unittest.TestCase):
             c.write(c.path('sessions', 'codex:b-current'), dict(c.session('codex:b-current'), state='gone'))
             self.assertEqual(c.me()['session'], 'c-older')
 
+    def test_an_unattended_codex_gets_its_policy_with_each_turn_mail_starts(self):
+        calls = []
+        class Client:
+            def __init__(self, endpoint): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def call(self, method, params):
+                calls.append((method, params))
+                if method == 'thread/read':
+                    return {'thread': {'status': {'type': 'idle'}}}
+                return {}
+        for unattended in (True, False):
+            row = self.observe(sid='cx-' + str(unattended))
+            sock = Path(self.temp.name) / 'c.sock'; sock.write_text('')  # present: a deleted one holds the mail
+            row.update(kind='codex', codex_socket=str(sock), state='idle', unattended=unattended)
+            c.write(c.path('sessions', row['id']), row)
+            req, _ = self.message(row)
+            calls.clear()
+            with patch.object(d, 'CodexClient', Client):
+                d.attempt(c.mail_path(row['id'], req['id']))
+            started = [p for m, p in calls if m == 'turn/start']
+            self.assertEqual(len(started), 1)
+            if unattended:
+                self.assertEqual((started[0]['approvalPolicy'], started[0]['sandboxPolicy']), ('never', {'type': 'dangerFullAccess'}))
+            else:
+                self.assertNotIn('approvalPolicy', started[0])
+
+    def test_mail_held_at_once_says_why(self):
+        row = self.observe('PermissionRequest')
+        _, rec = self.message(row)
+        self.assertEqual(rec['stage'], 'held')
+        self.assertIn('waiting on its user', rec['reason'])
+
     def test_host_spoof_refused(self):
         row = self.observe()
         with self.assertRaisesRegex(ValueError, 'authenticated transport'):
@@ -500,9 +533,10 @@ class PeerTests(unittest.TestCase):
             def poll(self): return None
 
         with patch.object(peer_codex, 'CodexClient', Fake), patch.dict(os.environ, PEER_NAME='cx1'):
-            peer_codex.watch(Server(), '/tmp/x.sock', stopped)
+            peer_codex.watch(Server(), '/tmp/x.sock', stopped, True)
         names = {r['name']: r['session'] for r in c.sessions()}
         self.assertEqual(names, {'cx1': 'main'})
+        self.assertTrue(c.session('codex:main')['unattended'])
 
 
     def test_pane_label_names_and_chosen_names_stay(self):
