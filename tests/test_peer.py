@@ -439,6 +439,25 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(rec['stage'], 'held')
         self.assertIn('waiting on its user', rec['reason'])
 
+    def test_read_finds_compressed_and_archived_history_and_says_when_it_is_gone(self):
+        import peer_history as h, shutil as sh, subprocess as sp
+        root = Path(self.temp.name)
+        line = json.dumps({'type': 'response_item', 'payload': {'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'done here'}]}})
+        live = root / 'sessions' / 'rollout-x.jsonl'
+        live.parent.mkdir(parents=True)
+        row = dict(name='cx', kind='codex', transcript=str(live), codex_home=str(root))
+        if sh.which('zstd'):
+            plain = root / 'plain.jsonl'; plain.write_text(line + '\n')
+            sp.run(['zstd', '-q', str(plain), '-o', str(live) + '.zst'], check=True)
+            self.assertEqual(h.history(row)['messages'], ['done here'])  # compressed in place
+            Path(str(live) + '.zst').unlink()
+        (root / 'archived_sessions').mkdir()
+        (root / 'archived_sessions' / 'rollout-x.jsonl').write_text(line + '\n')
+        self.assertEqual(h.history(row)['messages'], ['done here'])      # moved to the archive
+        (root / 'archived_sessions' / 'rollout-x.jsonl').unlink()
+        with self.assertRaisesRegex(ValueError, 'no longer on this machine'):
+            h.history(row)
+
     def test_host_spoof_refused(self):
         row = self.observe()
         with self.assertRaisesRegex(ValueError, 'authenticated transport'):
