@@ -243,15 +243,15 @@ class ResumeTests(unittest.TestCase):
                 client.return_value.__exit__.assert_called_once()
 
     def test_omo_gets_its_identity_packed_into_one_variable(self):
-        with patch.object(session.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+        with patch.object(session.os, 'execvpe') as execvpe, \
                 patch.object(session, 'launcher', return_value=['omo']), \
                 patch.dict(os.environ, PEER_NAME='lane', PEER_STATE='/state', PEER_CONFIG='/config', PATH='/usr/bin'):
-            self.assertEqual(session.run_omo(['--x']), 0)
-        env = run.call_args.kwargs['env']
+            session.run_omo(['--x'])
+        file, argv, env = execvpe.call_args.args
         identity = json.loads(env['OMO_PEER_IDENTITY'])
         self.assertEqual((identity['PEER_NAME'], identity['PEER_STATE'], identity['PEER_CONFIG'], identity['PEER_BIN']),
                          ('lane', '/state', '/config', str(BIN)))
-        self.assertEqual(run.call_args.args[0], ['omo', '--x'])
+        self.assertEqual((file, argv), ('omo', ['omo', '--x']))
         self.assertIn(str(BIN), env['PATH'].split(':'))
         self.assertEqual(env['PATH'].split(':')[0], '/usr/bin')  # appended, never ahead of the caller's PATH
 

@@ -11,7 +11,8 @@ import subprocess
 import time
 import uuid
 from peer_core import (asleep, python, revive, alive, envelope, host, inbox, key, lock, mail_path, mark_delivered,
-                       path, public, read, receipt, root, session, sessions, sm, update_receipt, write)
+                       path, prune_state, public, read, receipt, recent_receipts, root, session, sessions, sm,
+                       update_receipt, write)
 from peer_transport import BIN, CodexClient, RPCError, remote
 
 
@@ -293,7 +294,8 @@ def attempt(file):
                     if native_send(native, mail):
                         update_receipt(mail['id'], stage='accepted', reason='Claude inbox accepted; awaiting transcript evidence')
                         return
-                    update_receipt(mail['id'], stage='queued', route=None, reason='Claude inbox unreachable')
+                    update_receipt(mail['id'], stage='queued', route=None, reason='Claude inbox temporarily unreachable; will retry')
+                    return
                 # No inbox route: the hook hands it over at the next tool call or turn end.
                 if state in ('working', 'waiting-on'):
                     update_receipt(mail['id'], stage='queued', route='claude-hook', reason='lands at its next tool call or turn end')
@@ -375,6 +377,7 @@ def prune_mailboxes(quiet=60):
                 os.rmdir(box.path)  # refuses unless empty
         except OSError:
             pass
+    prune_state()
 
 
 def code_stamp():
@@ -393,8 +396,7 @@ def notify_turn_failures():
         failure = read(file)
         since = max(failure.get('after') or 0, now - NOTICE_WINDOW)
         senders = {}
-        for item in (root() / 'receipts').glob('*.json'):
-            rec = read(item)
+        for rec in recent_receipts(max_age=NOTICE_WINDOW, limit=500):
             sender = rec.get('sender') or {}
             if rec.get('recipient') != failure.get('recipient') or rec.get('turn_failed') \
                     or rec.get('stage') not in ('delivered', 'accepted', 'uncertain') \

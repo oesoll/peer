@@ -216,7 +216,8 @@ def main(args):
 
 
 def run_claude(args):
-    return subprocess.run(launcher('claude') + stock_args('claude', args), env=agent_env()).returncode
+    cmd = launcher('claude') + stock_args('claude', args)
+    os.execvpe(cmd[0], cmd, agent_env())
 
 
 def run_omo(args):
@@ -227,7 +228,8 @@ def run_omo(args):
     identity = {k: env[k] for k in keys if env.get(k)}
     identity.update(PEER_BIN=str(BIN), PEER_STATE=str(root()), PEER_CONFIG=str(config()))
     env['OMO_PEER_IDENTITY'] = json.dumps(identity)
-    return subprocess.run(launcher('omo') + args, env=env).returncode
+    cmd = launcher('omo') + args
+    os.execvpe(cmd[0], cmd, env)
 
 
 if __name__ == '__main__':

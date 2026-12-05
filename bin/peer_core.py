@@ -650,6 +650,95 @@ def receipt(ident):
     return read(path('receipts', ident))
 
 
+def recent_receipts(max_age=7 * 86400, limit=200):
+    """Read only recent receipt JSON files, newest first, avoiding O(N) scans over historical receipts."""
+    folder = root() / 'receipts'
+    cutoff = time.time() - max_age
+    entries = []
+    try:
+        with os.scandir(folder) as it:
+            for item in it:
+                if not item.name.endswith('.json'):
+                    continue
+                try:
+                    mtime = item.stat().st_mtime
+                except OSError:
+                    continue
+                if mtime >= cutoff:
+                    entries.append((mtime, Path(item.path)))
+    except OSError:
+        return []
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    out = []
+    for _, file in entries[:limit]:
+        row = read(file)
+        if row:
+            out.append(row)
+    return out
+
+
+def prune_state(max_age=7 * 86400, interval=3600):
+    """Now and then drop receipts older than max_age beyond the newest 200, outgoing records (nothing reads them) and orphan locks."""
+    stamp = root() / '.pruned'
+    now = time.time()
+    try:
+        if now - stamp.stat().st_mtime < interval:
+            return
+    except OSError:
+        pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stamp.write_text(str(int(now)))
+    except OSError:
+        return
+
+    cutoff = now - max_age
+    receipts_dir = root() / 'receipts'
+    if receipts_dir.is_dir():
+        json_items = []
+        with os.scandir(receipts_dir) as it:
+            for item in it:
+                try:
+                    st = item.stat()
+                except OSError:
+                    continue
+                if item.name.endswith('.lock'):
+                    if st.st_mtime < now - 3600 and not receipts_dir.joinpath(item.name[:-5] + '.json').exists():
+                        Path(item.path).unlink(missing_ok=True)
+                elif item.name.endswith('.json'):
+                    json_items.append((st.st_mtime, Path(item.path)))
+        json_items.sort(key=lambda pair: pair[0], reverse=True)
+        for mtime, file in json_items[200:]:
+            if mtime < cutoff:
+                file.unlink(missing_ok=True)
+                file.with_suffix('.lock').unlink(missing_ok=True)
+
+    outgoing_dir = root() / 'outgoing'
+    if outgoing_dir.is_dir():
+        with os.scandir(outgoing_dir) as it:
+            for item in it:
+                try:
+                    if item.stat().st_mtime < now - 86400:
+                        Path(item.path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    # Only orphan locks. Session rows stay however old: a stopped or long-asleep session keeps its name so a message
+    # can still find and wake it, and --all keeps its history.
+    for folder in (root() / 'delivery', root() / 'sessions'):
+        if not folder.is_dir():
+            continue
+        with os.scandir(folder) as it:
+            for item in it:
+                if not item.name.endswith('.lock'):
+                    continue
+                try:
+                    if item.stat().st_mtime < now - 3600 and not folder.joinpath(item.name[:-5] + '.json').exists():
+                        Path(item.path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
 def update_receipt(ident, **fields):
     file = path('receipts', ident)
     with lock(file, .02):

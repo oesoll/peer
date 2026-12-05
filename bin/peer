@@ -11,8 +11,8 @@ import subprocess
 import sys
 import time
 from peer_core import (adopt_fine_tabs, alive, claim_name, claude_processes, fine_tabs, revive, host, key, lock, me, path,
-                       permission_mode, process, public, read, receipt, root, session, sessions, title_name, update_receipt,
-                       valid_name, write)
+                       permission_mode, process, public, read, receipt, recent_receipts, root, session, sessions, title_name,
+                       update_receipt, valid_name, write)
 from peer_delivery import claude_native, receive, start_worker, work
 from peer_transport import BIN, hosts, inventory, remote
 
@@ -248,14 +248,12 @@ def say(name, body, ask=False, timeout=30, sender_name=None, ident=None, expecte
     ident = ident or secrets.token_hex(12)
     if not re.fullmatch('[a-f0-9]{24}', ident):
         raise ValueError('--id must be 24 lowercase hex characters')
-    outgoing = dict(id=ident, sender=sender['id'], recipient=target['id'], host=target['host'], name=target['name'], created=time.time(), ask=ask)
     # A plain reply needs no re:id. Link to the newest delivered message from
     # that session; parallel unrelated conversations should use separate peers.
-    pending = [read(p) for p in (root() / 'receipts').glob('*.json')]
+    pending = recent_receipts(max_age=7 * 86400, limit=200)
     pending = [r for r in pending if r.get('recipient') == sender['id'] and r.get('sender', {}).get('id') == target['id']
                and r.get('sender', {}).get('host') == target['host'] and r.get('stage') == 'delivered']
     reply_to = max(pending, key=lambda r: r['created'])['id'] if pending else None
-    write(path('outgoing', ident), outgoing)
     waiting_path = path('waiting', sender['id'])
     if ask:
         with lock(waiting_path):
@@ -388,8 +386,10 @@ def main(argv):
         return
     if argv and argv[0] == 'pair':
         return pair(argv[1:])
-    as_json = '--json' in argv
-    argv = [a for a in argv if a != '--json']
+    head = argv[:argv.index('--')] if '--' in argv else argv
+    tail = argv[argv.index('--'):] if '--' in argv else []
+    as_json = '--json' in head
+    argv = [a for a in head if a != '--json'] + tail
     if argv and argv[0] in ('install', 'uninstall'):
         from peer_setup import install
         return install(argv)
@@ -456,6 +456,8 @@ One live namesake wins over stopped sessions. Add --json for scripts.''')
         result = say(args.name, sys.stdin.read() if args.text == '-' else args.text, argv[0] == 'ask', args.timeout,
                      sender_name=args.sender_name, ident=args.id, expected_session=args.session)
     elif argv[0] == 'receipt':
+        if len(argv) != 2 or '/' not in argv[1]:
+            raise ValueError('usage: peer receipt HOST/ID')
         owner, ident = argv[1].split('/', 1)
         result = dict(dispatch(owner, {'op': 'receipt', 'id': ident}), owner=owner)
     elif argv[0] == 'read':
