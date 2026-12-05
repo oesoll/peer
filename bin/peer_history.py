@@ -54,15 +54,12 @@ def tail_bytes(filename, limit):
     return kept
 
 
-def tail_records(filename, limit=2 * 1024 * 1024):
-    lines = tail_bytes(filename, limit).splitlines()
-    records = []
-    for line in lines:
+def newest_records(filename, limit=2 * 1024 * 1024):
+    for line in reversed(tail_bytes(filename, limit).splitlines()):
         try:
-            records.append(json.loads(line))
+            yield json.loads(line)
         except ValueError:
             continue  # a bounded tail can start inside a line
-    return records
 
 
 def text_content(message):
@@ -86,7 +83,7 @@ def history(row, last=3):
             if not row.get('transcript'):
                 raise ValueError('Codex history is unavailable; resume the session and try peer read again')
     if not messages and row.get('transcript'):
-        for record in tail_records(history_file(row)):
+        for record in newest_records(history_file(row)):
             message = record.get('message', {}) if row['kind'] == 'claude' else record.get('payload', {})
             if row['kind'] == 'claude' and record.get('type') == 'assistant':
                 text = text_content(message)
@@ -96,6 +93,9 @@ def history(row, last=3):
                 continue
             if text:
                 messages.append(text)
+                if len(messages) == last:
+                    break
+        messages.reverse()
     messages = messages[-last:]
     return {'name':row['name'], 'source':'engine-history', 'messages':messages,
             'text':'\n\n'.join(messages)[-24000:] if messages else 'No assistant answers recorded yet.\n'}

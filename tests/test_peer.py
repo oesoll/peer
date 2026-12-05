@@ -439,6 +439,19 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(rec['stage'], 'held')
         self.assertIn('waiting on its user', rec['reason'])
 
+    def test_last_answers_skip_nonanswers_and_stop_decoding_once_satisfied(self):
+        import peer_history as h
+        log = self.root / 'history.jsonl'
+        def answer(text):
+            return json.dumps({'type': 'assistant', 'message': {'content': text}})
+        log.write_text('\n'.join([answer('old')] * 100 + [answer('first'), '{bad', answer(''),
+                                                          '{"type":"user"}', answer('latest')]))
+        with patch.object(h.json, 'loads', wraps=json.loads) as loads:
+            result = h.history(dict(name='cx', kind='claude', transcript=str(log)), last=2)
+        self.assertEqual(result['messages'], ['first', 'latest'])
+        self.assertEqual(result['text'], 'first\n\nlatest')
+        self.assertEqual(loads.call_count, 5)
+
     def test_read_finds_compressed_and_archived_history_and_says_when_it_is_gone(self):
         import peer_history as h, shutil as sh, subprocess as sp
         root = Path(self.temp.name)
