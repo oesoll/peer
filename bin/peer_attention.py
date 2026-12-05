@@ -5,6 +5,7 @@ The request goes to the first app here that answers `attention.post` on its cont
 fails and says so. Nothing is typed into a terminal."""
 import json
 import os
+import re
 from pathlib import Path
 import socket
 
@@ -31,6 +32,18 @@ def post(request, source_host):
         if not isinstance(value, str) or len(value) > limit:
             raise ValueError('invalid attention ' + key)
         fields[key] = value
+    # A question the person can answer in the app: where the answer goes (peer say NAME@HOST) and one-click answers.
+    reply = request.get('reply', '')
+    if reply:
+        if not isinstance(reply, str) or len(reply) > 140 or not re.fullmatch(r'[\w][\w.-]{0,63}@[A-Za-z0-9][A-Za-z0-9_.-]*', reply):
+            raise ValueError('invalid attention reply (NAME@HOST)')
+        fields['reply'] = reply
+    choices = request.get('choices') or []
+    if choices:
+        if (not isinstance(choices, list) or len(choices) > 6
+                or not all(isinstance(c, str) and 0 < len(c.strip()) <= 80 for c in choices)):
+            raise ValueError('invalid attention choices (at most 6, 80 characters each)')
+        fields['choices'] = [c.strip() for c in choices]
     fields.update(host=source_host, state=state, fingerprint='')
     # A test that isolates Fine (FINE_HOME) must not reach the person's real sm app unless it names a socket.
     paths = []

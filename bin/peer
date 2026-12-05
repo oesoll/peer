@@ -301,6 +301,8 @@ def notify(argv):
     parser.add_argument('--title', default='Agent')
     parser.add_argument('--source', help='the session this is about (default: this one)')
     parser.add_argument('--workspace', default=os.environ.get('SM_WORKSPACE', ''))
+    parser.add_argument('--reply', default='', help='NAME@HOST that gets the answer the person writes in the app (peer say)')
+    parser.add_argument('--choice', action='append', default=[], help='an answer the person can pick with one click (repeat)')
     args = parser.parse_args(argv)
     current = me(False)
     source = args.source
@@ -308,8 +310,14 @@ def notify(argv):
         source = ('sm:' + current['name']) if current and str(current.get('target', '')).startswith(('sm:', 'hold:')) else (
             'fine:' + os.environ['FINE_TAB_ID'] if os.environ.get('FINE_TAB_ID') else '')
     owner = host() if args.host == 'local' else args.host
-    result = dispatch(owner, dict(op='notify', message=args.message, key=args.id, state=args.state,
-                                  title=args.title, source=source, workspace=args.workspace))
+    request = dict(op='notify', message=args.message, key=args.id, state=args.state,
+                   title=args.title, source=source, workspace=args.workspace)
+    # Only questions carry these. A Mac whose peer or app predates answers ignores them and shows a plain notice.
+    if args.reply:
+        request['reply'] = args.reply
+    if args.choice:
+        request['choices'] = args.choice
+    result = dispatch(owner, request)
     print(json.dumps(result, ensure_ascii=False))
 
 
