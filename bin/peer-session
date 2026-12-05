@@ -228,14 +228,21 @@ def run_omo(args):
     identity = {k: env[k] for k in keys if env.get(k)}
     identity.update(PEER_BIN=str(BIN), PEER_STATE=str(root()), PEER_CONFIG=str(config()))
     env['OMO_PEER_IDENTITY'] = json.dumps(identity)
-    cmd = launcher('omo') + args
+    # A normal OmO install does not discover peer's extension. Enable it for this launch only.
+    cmd = launcher('omo') + ['-e', str(BIN / 'peer-omo.js')] + args
     os.execvpe(cmd[0], cmd, env)
 
 
+def run_agy(args):
+    from peer_agy import run
+    os.environ.update(agent_env())
+    return run(args)
+
+
 if __name__ == '__main__':
-    run = {'codex': main, 'claude': run_claude, 'omo': run_omo}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+    run = {'codex': main, 'claude': run_claude, 'omo': run_omo, 'agy': run_agy}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     if not run:
-        sys.exit('usage: peer run codex [codex args]')
+        sys.exit('usage: peer run {claude,codex,omo,agy} [engine args]')
     signal.signal(signal.SIGHUP, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
     try:

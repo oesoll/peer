@@ -251,7 +251,7 @@ class ResumeTests(unittest.TestCase):
         identity = json.loads(env['OMO_PEER_IDENTITY'])
         self.assertEqual((identity['PEER_NAME'], identity['PEER_STATE'], identity['PEER_CONFIG'], identity['PEER_BIN']),
                          ('lane', '/state', '/config', str(BIN)))
-        self.assertEqual((file, argv), ('omo', ['omo', '--x']))
+        self.assertEqual((file, argv), ('omo', ['omo', '-e', str(BIN / 'peer-omo.js'), '--x']))
         self.assertIn(str(BIN), env['PATH'].split(':'))
         self.assertEqual(env['PATH'].split(':')[0], '/usr/bin')  # appended, never ahead of the caller's PATH
 

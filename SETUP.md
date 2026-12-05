@@ -1,5 +1,7 @@
 # Setting up peer
 
+If the request is **messaging only** for independently started OmO, OMP, Pi, OpenCode or `agy`, follow [STANDALONE.md](STANDALONE.md) instead. Do not install Claude/Codex hooks, enable permission rules, set aliases or launch an agent just to open a mailbox.
+
 This page is for the coding agent (Claude Code, Codex, or another) that a person has asked to set up peer. peer lets their Claude Code and Codex sessions message each other by name, through each engine's own input path. They want it to work the way the demo shows: a message lands in a busy or idle session at once, even while they are typing in it. A setup that only half works looks broken to them, so finish the steps below rather than stopping at the install.
 
 ## 1. Install

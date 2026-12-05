@@ -49,11 +49,17 @@ def receive(request, source_host):
             return previous  # transport retry is idempotent
         now = time.time()
         state = public(recipient)['state']
+        pull = recipient.get('channel') == 'pull'
+        if pull and state == 'gone':
+            raise ValueError('this pull mailbox has been closed')
         stage = 'held' if state in ('blocked', 'gone', 'unknown') else 'queued'
         mail = dict(id=ident, recipient=recipient['id'], sender=sender, body=request['body'], created=now,
                     reply_to=request.get('reply_to'), ask=bool(request.get('ask')))
         rec = {k: v for k, v in mail.items() if k != 'body'}
-        rec.update(stage=stage, updated=now, route=None, body_hash=hashlib.sha256(request['body'].encode()).hexdigest())
+        rec.update(stage=stage, updated=now, route='mailbox-pull' if pull else None,
+                   body_hash=hashlib.sha256(request['body'].encode()).hexdigest())
+        if pull:
+            rec['reason'] = 'waiting for the recipient to read and acknowledge its mailbox'
         if stage == 'held':
             # Say why at once: `peer say` prints this receipt, and a bare "held" left the sender to look it up with
             # peer receipt while the recipient sat on an approval screen (12/04 sm feedback).
@@ -172,33 +178,34 @@ def codex_send(row, mail):
     return None
 
 
-def omo_deliver(row, mail):
-    """OmO takes mail through its peer extension (peer-omo.js): one JSON line in, one out. The extension hands the text
-    to the session as user input, as a steer while a turn runs (after its tool calls) or as a new turn when idle."""
-    sock = row.get('omo_socket')
+def socket_deliver(row, mail):
+    """One JSON line in, one acceptance out. No acknowledgement after a write is not a safe retry."""
+    kind = row['kind']
+    sock = row.get('adapter_socket') or row.get('omo_socket')
     if not sock or not Path(sock).exists():
-        update_receipt(mail['id'], stage='held', reason='OmO session without the peer extension; start it through peer-session')
+        update_receipt(mail['id'], stage='held', reason=kind + ' session has no listening peer extension')
         return
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(5)
         try:
             conn.connect(sock)
         except OSError:
-            update_receipt(mail['id'], stage='held', reason='OmO peer socket did not answer')
+            update_receipt(mail['id'], stage='held', reason=kind + ' peer socket did not answer')
             return
-        update_receipt(mail['id'], stage='sending', route='omo-socket')
-        conn.sendall((json.dumps({'id': mail['id'], 'text': envelope(mail)}, ensure_ascii=False) + '\n').encode())
-        data = b''
-        while not data.endswith(b'\n'):
-            chunk = conn.recv(4096)
-            if not chunk:
-                break
-            data += chunk
-    reply = json.loads(data or b'{}')
-    if reply.get('ok'):
-        mark_delivered(mail, 'omo-' + str(reply.get('mode') or 'start'), 'OmO took it as user input')
+        update_receipt(mail['id'], stage='sending', route=kind + '-socket')
+        conn.sendall((json.dumps({'id': mail['id'], 'session': row['session'], 'text': envelope(mail)},
+                                 ensure_ascii=False) + '\n').encode())
+        with conn.makefile('rb') as stream:
+            data = stream.readline(8193)
+        if len(data) > 8192 or not data.endswith(b'\n'):
+            raise ValueError('no complete adapter acknowledgement')
+    reply = json.loads(data)
+    if reply.get('ok') is True and reply.get('mode') in ('start', 'steer'):
+        mark_delivered(mail, kind + '-' + reply['mode'], kind + ' accepted user input')
+    elif reply.get('ok') is False:
+        update_receipt(mail['id'], stage='held', reason=kind + ' refused: ' + str(reply.get('error') or 'not ready')[:200])
     else:
-        update_receipt(mail['id'], stage='held', reason='OmO refused: ' + str(reply.get('error') or 'no reply')[:200])
+        raise ValueError('invalid adapter acknowledgement')
 
 
 def wake(row):
@@ -254,6 +261,11 @@ def attempt(file):
             Path(file).unlink(missing_ok=True)
             return
         row = revive(row)  # resumed without a hook yet: still deliverable
+        if row.get('channel') == 'pull':
+            if row['state'] == 'gone':
+                update_receipt(mail['id'], stage='failed', reason='recipient closed the mailbox')
+                Path(file).unlink(missing_ok=True)
+            return  # Only its owner's explicit ack can mark a pull message delivered.
         if asleep(row):
             wake(row)
             update_receipt(mail['id'], stage='queued', reason='waking the session')
@@ -271,8 +283,8 @@ def attempt(file):
             update_receipt(mail['id'], stage='held', reason=HELD[state])
             return
         try:
-            if row['kind'] == 'omo':
-                omo_deliver(row, mail)
+            if row.get('channel') == 'adapter' or row['kind'] == 'omo':
+                socket_deliver(row, mail)
                 return
             if row['kind'] == 'codex' and row.get('codex_socket'):
                 if not Path(row['codex_socket']).exists():

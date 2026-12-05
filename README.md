@@ -26,6 +26,7 @@ peer never types into a terminal. It hands the message to each engine's own inpu
 
 - **Claude Code** — its built-in cross-session inbox, the same one its `SendMessage` tool uses between local sessions. It reaches any running session, idle or busy, without restarting it.
 - **Codex** — the app-server's `turn/start` and `turn/steer`, for sessions started with `peer run codex`.
+- **OmO, OMP, Pi, OpenCode and Antigravity (`agy`)** — a session you started yourself can send, read and acknowledge messages without `sm`, `peer run` or `peer spawn`. See [standalone messaging](STANDALONE.md) for per-harness input support and the difference between push and pull.
 
 You get one command to send, real states instead of screen-reading (`working`, `blocked`, `idle`, `waiting-on(name)`), and an answer to "did it arrive?" in the same line.
 

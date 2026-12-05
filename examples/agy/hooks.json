@@ -1,0 +1,11 @@
+{
+  "peer-mailbox": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 \"${PEER_BIN:-$HOME/.local/share/peer/bin}/peer-agy-hook\"",
+        "timeout": 10
+      }
+    ]
+  }
+}

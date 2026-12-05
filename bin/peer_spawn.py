@@ -10,14 +10,14 @@ import shlex
 import shutil
 import subprocess
 import time
-from peer_core import config, host, launcher, me, public, python, root, sessions, sm, valid_name
+from peer_core import SPAWN_KINDS, config, host, launcher, me, public, python, root, sessions, sm, valid_name
 from peer_transport import BIN, remote
 
 
 def spawn(argv):
     parser = argparse.ArgumentParser(prog='peer spawn')
     parser.add_argument('name')
-    parser.add_argument('--kind', choices=('claude', 'codex', 'omo'), required=True)
+    parser.add_argument('--kind', choices=SPAWN_KINDS, required=True)
     parser.add_argument('--cwd', default=os.getcwd())
     parser.add_argument('--host', default=host())
     parser.add_argument('--timeout', type=float, default=30)
@@ -62,7 +62,7 @@ def tmux_spawn(args, extra, parent):
         raise ValueError('peer spawn needs tmux (or sm) on this machine')
     if not shutil.which(launcher(args.kind)[0]):
         raise ValueError(launcher(args.kind)[0] + ' is not on PATH (see launch.json in peer doctor)')
-    # Claude needs no launcher; Codex and OmO go through peer-session so peer can reach them.
+    # Claude needs no launcher; the other managed engines use peer-session's native input route.
     engine = launcher('claude') if args.kind == 'claude' else [python(), str(BIN / 'peer-session'), args.kind]
     identity = ['PEER_NAME=' + args.name, 'PEER_STATE=' + str(root()), 'PEER_CONFIG=' + str(config())]
     identity += ['PEER_PARENT=' + parent] if parent else []

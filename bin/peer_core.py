@@ -232,8 +232,13 @@ def sm_parent(env=os.environ):
     return env.get('PEER_PARENT')
 
 
+ADAPTER_KINDS = ('omo', 'omp', 'pi', 'opencode', 'agy')
+# Messaging support alone does not add another choice to the launcher.
+SPAWN_KINDS = ('claude', 'codex', 'omo', 'agy')
+
+
 def session_key(kind, sid):
-    if kind not in ('claude', 'codex', 'omo') or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', sid):
+    if kind not in ('claude', 'codex') + ADAPTER_KINDS or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', sid):
         raise ValueError('invalid engine/session identity')
     return kind + ':' + sid
 
@@ -415,7 +420,7 @@ def public(row):
     running = alive(row)
     if asleep(row, running):
         out.update(state='idle', reason='asleep')
-    elif not running:
+    elif not running and row.get('channel') != 'pull':
         out.update(state='gone', reason='process-ended')
     if out['state'] not in ('blocked', 'gone', 'error'):
         waiting = read(path('waiting', row['id']))
@@ -427,6 +432,25 @@ def public(row):
 def me(required=True):
     chain = ancestry()
     matches = [row for row in sessions() if row.get('process') in chain and alive(row)]
+    nearest = min((chain.index(r['process']) for r in matches), default=None)
+    same = [r for r in matches if chain.index(r['process']) == nearest]
+    scoped = os.environ.get('PEER_SELF')
+    if scoped:
+        exact = next((r for r in same if r['id'] == scoped and r.get('state') != 'gone'), None)
+        if not exact and required:
+            raise ValueError('PEER_SELF does not identify a live session of this caller')
+        return exact
+    # An OpenCode server also runs tools for unregistered conversations. Even a sole
+    # registered row in that process cannot identify which conversation started this shell.
+    if any(r.get('channel') == 'adapter' and r['kind'] == 'opencode' for r in same):
+        if required:
+            raise ValueError('this shared harness needs PEER_SELF from its session-scoped shell hook')
+        return None
+    matches = [r for r in same if r.get('channel') != 'adapter' or r.get('state') != 'gone']
+    if len(matches) > 1 and any(r.get('channel') == 'adapter' for r in matches):
+        if required:
+            raise ValueError('multiple conversations share this process; use the session-scoped peer identity')
+        return None
     # The nearest harness wins if an agent runs another agent as a tool. One process can hold several conversations:
     # a Codex app-server keeps the threads it ran before /new or a resume, and a Claude keeps the one it /clear-ed. Those
     # ended ones live as long as the process, and the first by file name won: `peer me` in a Codex answered the name of
@@ -498,6 +522,8 @@ def hand_over_sm_name(names, name, ident, process=None, replacing=False):
         return
     file = path('sessions', owner)
     row = read(file)
+    if row.get('channel') == 'pull' and row.get('state') == 'mailbox':
+        return  # A pull mailbox has no engine pid; that does not make its name available.
     same_agent = process and row and (row.get('state') == 'gone' or replacing) \
         and row.get('kind') == ident.partition(':')[0] and row.get('process') == process
     # Started again under the name it asked for (PEER_NAME=review peer run codex, after the last one was closed):
@@ -505,6 +531,8 @@ def hand_over_sm_name(names, name, ident, process=None, replacing=False):
     # on the closed one. Mail already sent stays with the conversation it was sent to.
     # Its process having ended is what counts: a Codex whose app-server went away keeps "idle" in its row.
     asked = clean_name(os.environ.get('PEER_NAME')) == name and row and not alive(row)
+    if row.get('channel') == 'adapter' and (row.get('state') == 'gone' or not alive(row)):
+        asked = True  # A stopped standalone adapter has no sm entry to hand over its name.
     if not (same_agent or asked):
         if sm_entry(name).get('session') != ident.partition(':')[2]:
             return

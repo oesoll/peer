@@ -21,6 +21,7 @@ peer는 터미널에 치지 않아요. 각 엔진이 원래 가진 입력 길로
 
 - **Claude Code**: Claude끼리 쓰는 내장 받은편지함으로 넘겨요. `SendMessage` 도구가 쓰는 바로 그 길이에요. 떠 있는 세션이면 쉬든 일하든 다시 띄우지 않고 닿아요.
 - **Codex**: app-server의 `turn/start`·`turn/steer`로 넘겨요. `peer run codex`로 띄운 세션이 대상이에요.
+- **OmO·OMP·Pi·OpenCode·Antigravity(`agy`)**: 직접 띄운 세션에서도 `spawn` 없이 이름으로 주고받을 수 있어요. [독립 세션 연결 방법](STANDALONE.md)에 하니스별 입력 경로와 직접 읽는 우편함의 차이를 정리했어요. 우편함에 도착했다는 뜻의 `queued`는 상대가 읽었다는 뜻이 아니에요.
 
 그래서 보내기는 명령 한 줄이에요. 상대가 지금 일하는 중인지(`working`), 사람 승인을 기다리는지(`blocked`), 쉬는지(`idle`), 누구 답을 기다리는지(`waiting-on`)가 화면을 읽지 않아도 보여요. 들어갔는지도 같은 줄에 나와요.
 

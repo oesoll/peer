@@ -59,6 +59,10 @@ def local_inventory():
 
 def delivery_route(row):
     """The way mail reaches this session now, so a list says who can take a message at once."""
+    if row.get('channel') == 'pull':
+        return 'mailbox-pull'
+    if row.get('channel') == 'adapter':
+        return row['kind'] + '-socket' if row.get('state') != 'gone' and Path(row['adapter_socket']).is_socket() else 'none'
     if row.get('kind') == 'claude':
         return 'claude-native' if claude_native(row) else 'hook-only'
     if row.get('kind') == 'omo':
@@ -143,6 +147,8 @@ def rpc(request, source):
         row = session(request['session'])
         if not row:
             raise ValueError('session is not registered; refresh peer list')
+        if row.get('channel') in ('adapter', 'pull'):
+            raise ValueError('this communication adapter does not expose the conversation history')
         last = request.get('last', 3)
         if not isinstance(last, int) or not 1 <= last <= 10:
             raise ValueError('last must be between 1 and 10')
@@ -224,7 +230,7 @@ def settled(owner, ident, result):
     """Follow the receipt past queued/sending. Without this say printed "queued · mailbox" nearly
     every time and the sender had to call peer receipt to learn anything."""
     end = time.monotonic() + SETTLE
-    while result.get('stage') in ('queued', 'sending') and time.monotonic() < end:
+    while result.get('stage') in ('queued', 'sending') and result.get('route') != 'mailbox-pull' and time.monotonic() < end:
         time.sleep(.3)
         try:
             result = dispatch(owner, {'op': 'receipt', 'id': ident})
@@ -233,14 +239,14 @@ def settled(owner, ident, result):
     return result
 
 
-def say(name, body, ask=False, timeout=30, sender_name=None, ident=None, expected_session=None):
+def say(name, body, ask=False, timeout=30, sender_name=None, ident=None, expected_session=None, sender=None):
     if sender_name:
         if ask:
             raise ValueError('--from is for scripts and services; peer ask needs a running session')
         valid_name(sender_name)
         # A script cannot pass itself off as a running agent: it is always service:NAME, and nothing replies to it.
         sender = dict(id='service:' + sender_name, name='service:' + sender_name, host=host())
-    else:
+    elif sender is None:
         sender = me()
     target = resolve(name)
     if expected_session and target.get('session') != expected_session:
@@ -396,6 +402,14 @@ def main(argv):
     if argv and argv[0] == 'doctor':
         from peer_setup import doctor
         sys.exit(doctor(argv))
+    if argv and argv[0] == 'adapter':
+        from peer_adapter import register
+        print(json.dumps(register(argv[1:]), ensure_ascii=False))
+        return
+    if argv and argv[0] == 'mailbox':
+        from peer_mailbox import command
+        print(json.dumps(command(argv[1:], say), ensure_ascii=False))
+        return
     if argv and argv[0] == 'run':
         os.execv(sys.executable, [sys.executable, str(BIN / 'peer-session')] + argv[1:])
     if not argv or argv[0] == '--all' or argv[0] not in ('say', 'ask', 'wait', 'me', 'name', 'read', 'receipt', 'spawn', '-h', '--help'):
@@ -410,7 +424,8 @@ def main(argv):
   peer wait NAME [--until idle]      wait for a state
   peer me | peer name NEW            who you are / rename yourself (kept across resume)
   peer receipt HOST/ID               where a message stopped
-  peer spawn NAME --kind claude|codex [--cwd DIR] [--host HOST] [--env K=V] [-- ARGS]
+  peer mailbox --help                join, send and receive without starting a harness
+  peer spawn NAME --kind claude|codex|omo|agy [--cwd DIR] [--host HOST] [--env K=V] [-- ARGS]
                                      start one (through sm when it is installed, else in tmux)
   peer run codex [ARGS]              start Codex so peer can reach it
   peer install [--accept-inbound] [--codex-alias]
