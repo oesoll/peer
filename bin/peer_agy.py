@@ -51,8 +51,9 @@ class Endpoint:
 class Bridge:
     """One outstanding prompt. Busy mail stays in peer's existing retry queue."""
 
-    def __init__(self, wire: Wire, endpoint: Endpoint, first: str = '') -> None:
+    def __init__(self, wire: Wire, endpoint: Endpoint, first: str = '', skip_permissions: bool = False) -> None:
         self.wire = wire
+        self.skip_permissions = skip_permissions
         self.first = first
         self.endpoint = endpoint
         self.ready = False
@@ -169,7 +170,9 @@ async def serve(bridge: Bridge) -> None:
             except OSError:
                 pass
             print(f'[agy: {endpoint.name} | conversation {endpoint.sid} | idle]\n'
-                  'Type a message and press Enter. Managed text mode: no TUI commands or approvals.',
+                  'Type a message and press Enter. Managed text mode: no TUI commands; ' + (
+                      'agy approves its own tools (permissions skipped).' if bridge.skip_permissions
+                      else 'permission requests are cancelled.'),
                   flush=True)
             if bridge.first and (refused := bridge.start(bridge.first)):
                 print(f'[agy: {refused}]', flush=True)
@@ -238,7 +241,7 @@ async def managed(options: Launch) -> None:
             await select_model(wire, sid, options.model, available)
         # macOS has a 104-byte AF_UNIX path limit. The adapter verifies 0700.
         with tempfile.TemporaryDirectory(prefix='peer-agy-', dir='/tmp') as temp:
-            await serve(Bridge(wire, Endpoint(options.name, sid, Path(temp) / 'input'), options.prompt))
+            await serve(Bridge(wire, Endpoint(options.name, sid, Path(temp) / 'input'), options.prompt, options.skip_permissions))
     finally:
         if child.returncode is None:
             try:

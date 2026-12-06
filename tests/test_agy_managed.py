@@ -181,7 +181,7 @@ class ManagedAgyTests(unittest.TestCase):
 
     def test_opt_in_flags_reach_acp_and_the_model_is_chosen_before_the_first_turn(self) -> None:
         with self.launch() as bridge:
-            self.until(bridge, f'conversation {SID} | idle]'.encode())
+            self.assertIn(b'permission requests are cancelled', self.until(bridge, f'conversation {SID} | idle]'.encode() + b'\n') + self.until(bridge, b'cancelled.'))
             assert bridge.stdin is not None
             bridge.stdin.write(b'argv\n')
             self.assertIn(b'acp flags: \n', self.until(bridge, b'idle]\n'))  # nothing opted in
@@ -191,6 +191,7 @@ class ManagedAgyTests(unittest.TestCase):
         with self.launch('--dangerously-skip-permissions', '--model', 'model-b', 'argv') as bridge:
             # The first message is sent by the bridge itself, once, when the session is ready.
             out = self.until(bridge, b'acp flags: --dangerously-skip-permissions\n')
+            self.assertIn(b'permissions skipped', out)
             self.until(bridge, b'model text received; idle]')
             assert bridge.stdin is not None
             bridge.stdin.write(b'model\n')
