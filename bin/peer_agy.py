@@ -51,8 +51,9 @@ class Endpoint:
 class Bridge:
     """One outstanding prompt. Busy mail stays in peer's existing retry queue."""
 
-    def __init__(self, wire: Wire, endpoint: Endpoint) -> None:
+    def __init__(self, wire: Wire, endpoint: Endpoint, first: str = '') -> None:
         self.wire = wire
+        self.first = first
         self.endpoint = endpoint
         self.ready = False
         self.turn = 0
@@ -170,6 +171,8 @@ async def serve(bridge: Bridge) -> None:
             print(f'[agy: {endpoint.name} | conversation {endpoint.sid} | idle]\n'
                   'Type a message and press Enter. Managed text mode: no TUI commands or approvals.',
                   flush=True)
+            if bridge.first and (refused := bridge.start(bridge.first)):
+                print(f'[agy: {refused}]', flush=True)
             await bridge.updates()
         finally:
             bridge.ready = False
@@ -185,6 +188,22 @@ class Launch:
     name: str
     sid: str
     sandbox: bool
+    # Both default to the public behaviour: no model switch, and permission requests are cancelled (a person who
+    # runs `peer run agy` by hand opts in). sm passes --dangerously-skip-permissions for the agents it spawns,
+    # since nobody sits at their screen to approve.
+    model: str = ''
+    skip_permissions: bool = False
+    prompt: str = ''
+
+
+async def select_model(wire: Wire, sid: str, model: str, available: Message) -> None:
+    """Switch the ACP session to MODEL (an ID from `agy models`) before its first turn. The session starts on the
+    agent's own default, which is not the CLI's, so a worker that was asked for a model must say so here."""
+    try:
+        await wire.setup('session/set_model', {'sessionId': sid, 'modelId': model})
+    except ACPError as exc:
+        known = [text(fields(m).get('modelId')) for m in available.get('availableModels') or [] if isinstance(m, dict)]
+        raise ACPError(f'agy could not use model {model}: {exc}' + (f' (available: {", ".join(known)})' if known else ''))
 
 
 async def managed(options: Launch) -> None:
@@ -193,7 +212,8 @@ async def managed(options: Launch) -> None:
                PEER_BIN=str(BIN), PEER_LAUNCHED='1')
     env.pop('PEER_SELF', None)  # A caller's conversation is not this child’s identity.
     env['PATH'] = os.pathsep.join([str(BIN), env.get('PATH', os.defpath), str(Path.home() / '.local/bin')])
-    command = launcher('agy') + ['acp'] + (['--sandbox'] if options.sandbox else [])
+    command = launcher('agy') + ['acp'] + (['--sandbox'] if options.sandbox else []) \
+        + (['--dangerously-skip-permissions'] if options.skip_permissions else [])
     child = await asyncio.create_subprocess_exec(*command, env=env, cwd=cwd, stdin=asyncio.subprocess.PIPE,
                                                  stdout=asyncio.subprocess.PIPE, limit=FRAME_LIMIT)
     try:
@@ -209,12 +229,16 @@ async def managed(options: Launch) -> None:
             loaded = await wire.setup('session/load', dict(params, sessionId=sid))
             if loaded.get('sessionId', sid) != sid:
                 raise ACPError('agy loaded a different conversation')
+            available = fields(loaded.get('models'))
         else:
             created = await wire.setup('session/new', params)
             sid = conversation(text(created.get('sessionId')))
+            available = fields(created.get('models'))
+        if options.model:
+            await select_model(wire, sid, options.model, available)
         # macOS has a 104-byte AF_UNIX path limit. The adapter verifies 0700.
         with tempfile.TemporaryDirectory(prefix='peer-agy-', dir='/tmp') as temp:
-            await serve(Bridge(wire, Endpoint(options.name, sid, Path(temp) / 'input')))
+            await serve(Bridge(wire, Endpoint(options.name, sid, Path(temp) / 'input'), options.prompt))
     finally:
         if child.returncode is None:
             try:
@@ -251,11 +275,15 @@ def run(args: Sequence[str]) -> int:
     parser.add_argument('-r', '--resume', '--conversation', dest='conversation', default='',
                         help='load this agy conversation UUID instead of creating one')
     parser.add_argument('--sandbox', action='store_true', help='enable the official ACP sandbox flag')
+    parser.add_argument('--dangerously-skip-permissions', dest='skip_permissions', action='store_true',
+                        help='let agy approve its own file writes and commands (default: every request is cancelled)')
+    parser.add_argument('-m', '--model', default='', help='model ID from `agy models` (default: the ACP default)')
+    parser.add_argument('prompt', nargs='*', help='first message, sent once the session is ready')
     try:
         parsed = parser.parse_args(args)
         name = valid_name(os.environ.get('PEER_NAME', ''))
         sid = conversation(parsed.conversation) if parsed.conversation else ''
-        options = Launch(name, sid, parsed.sandbox)
+        options = Launch(name, sid, parsed.sandbox, parsed.model, parsed.skip_permissions, ' '.join(parsed.prompt))
         if sid:
             # Claim before load, not only at adapter registration, so two
             # concurrent resume launches cannot both load the same UUID.

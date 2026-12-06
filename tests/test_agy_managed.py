@@ -44,13 +44,19 @@ def fixture_agent() -> None:
             assert not saved.exists(), 'resume forked the fixture conversation'
             saved.write_text('')
             sid = SID
-            reply = dict(sessionId=sid)
+            reply = dict(sessionId=sid, models=dict(availableModels=[dict(modelId='model-a'), dict(modelId='model-b')]))
         elif method == 'session/load':
             if params['sessionId'] != SID or not saved.exists():
                 emit(dict(id=request['id'], error=dict(code=-32602, message='conversation not found')))
                 continue
             sid = SID
             chunk(sid, 'old replay must not appear as a new model reply')
+            reply = {}
+        elif method == 'session/set_model':
+            if params['modelId'] not in ('model-a', 'model-b'):
+                emit(dict(id=request['id'], error=dict(code=-32602, message='Unknown model ID: ' + params['modelId'])))
+                continue
+            (saved.parent / 'fixture-model').write_text(params['modelId'])
             reply = {}
         elif method == 'session/prompt':
             assert params['sessionId'] == sid == SID
@@ -63,6 +69,11 @@ def fixture_agent() -> None:
                 answer = json.loads(sys.stdin.readline())
                 assert answer['id'] == 'permission'
                 assert answer.get('result') == {'outcome': {'outcome': 'cancelled'}}
+            elif body == 'argv':
+                chunk(sid, 'acp flags: ' + ' '.join(sys.argv[2:]) + '\n')
+            elif body == 'model':
+                model = saved.parent / 'fixture-model'
+                chunk(sid, 'model: ' + (model.read_text() if model.exists() else 'default'))
             elif body == 'recall':
                 chunk(sid, 'previous turn: ' + saved.read_text())
             elif body.endswith('\x01' * 65536):
@@ -168,6 +179,30 @@ class ManagedAgyTests(unittest.TestCase):
             self.assertIn(b'fixture received the full escaped body',
                           self.until(bridge, b'model text received; idle]'))
 
+    def test_opt_in_flags_reach_acp_and_the_model_is_chosen_before_the_first_turn(self) -> None:
+        with self.launch() as bridge:
+            self.until(bridge, f'conversation {SID} | idle]'.encode())
+            assert bridge.stdin is not None
+            bridge.stdin.write(b'argv\n')
+            self.assertIn(b'acp flags: \n', self.until(bridge, b'idle]\n'))  # nothing opted in
+            bridge.stdin.write(b'model\n')
+            self.until(bridge, b'model: default')  # and no model switch
+        (self.state / 'fixture-conversation').unlink()
+        with self.launch('--dangerously-skip-permissions', '--model', 'model-b', 'argv') as bridge:
+            # The first message is sent by the bridge itself, once, when the session is ready.
+            out = self.until(bridge, b'acp flags: --dangerously-skip-permissions\n')
+            self.until(bridge, b'model text received; idle]')
+            assert bridge.stdin is not None
+            bridge.stdin.write(b'model\n')
+            self.until(bridge, b'model: model-b')
+            self.assertEqual(out.count(b'[agy: prompt]'), 1)
+
+    def test_unknown_model_stops_the_launch_and_lists_the_choices(self) -> None:
+        result = subprocess.run(self.command + ['--model', 'nope'], env=self.env, cwd=self.cwd,
+                                capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'Unknown model ID: nope (available: model-a, model-b)', result.stderr)
+
     def test_failed_load_does_not_create_a_new_conversation(self) -> None:
         result = subprocess.run(self.command + ['--resume', OTHER], env=self.env, cwd=self.cwd,
                                 capture_output=True, timeout=10)
@@ -177,7 +212,7 @@ class ManagedAgyTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['acp']:
+    if sys.argv[1:2] == ['acp']:
         fixture_agent()
     else:
         unittest.main()

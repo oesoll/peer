@@ -4,7 +4,7 @@ The harness owns its process, conversation and permissions. `peer` only moves me
 
 If you *do* want a managed session instead: `sm spawn NAME --kind omo` and `sm spawn NAME --kind agy` (or `peer spawn`).
 The managed agy route uses a single ACP child that accepts messages while idle. `sm attach` shows a line-oriented
-text client, not the full Antigravity TUI. Permission requests are cancelled, not automatically approved.
+text client, not the full Antigravity TUI. Permission requests are cancelled by default; pass `--dangerously-skip-permissions` to let agy write files and run commands unasked (`sm spawn` does this unless you add `--ask`). `--model ID` (an ID from `agy models`) picks the model, and a message after the flags is sent as the first turn: `peer run agy --dangerously-skip-permissions --model gemini-4-carbon-high "write hello.txt"`.
 Sign in with the normal `agy` CLI first. Pi, OMP and OpenCode remain messaging-only.
 
 ## Already running? Open a pull mailbox
