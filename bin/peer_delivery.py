@@ -233,12 +233,29 @@ HELD = {
 MAIL_TTL = 6 * 3600  # undelivered this long: the moment has passed, so close it rather than inject it late
 
 
+def refused(reason):
+    """The model's safeguards stopped the turn ("Opus 5.5's safeguards flagged this message"). The session itself is
+    fine: it sits at its prompt, and the next message starts a new turn."""
+    return 'safeguards' in (reason or '').lower()
+
+
 def transient_failure(reason):
-    """A turn that failed on the API's side (server_error, overloaded, a timeout) can simply be tried again; a usage or
-    billing limit fails the next turn the same way, so mail waits for that one instead."""
+    """A turn that failed on the API's side (server_error, overloaded, a timeout) can simply be tried again, and so can
+    one the model's safeguards refused; a usage or billing limit fails the next turn the same way, so mail waits for
+    that one instead."""
     why = (reason or '').lower()
-    return any(word in why for word in ('server_error', 'overloaded', 'api_error', 'timeout', 'connection', 'network')) \
+    return refused(reason) or any(word in why for word in ('server_error', 'overloaded', 'api_error', 'timeout',
+                                                             'connection', 'network')) \
         and not any(word in why for word in ('rate_limit', 'billing', 'usage', 'quota'))
+
+
+def after_failure(reason):
+    """What the sender of a message the failed turn did not handle can do now."""
+    if refused(reason):
+        return 'it is back at its prompt, so a message sent now reaches it; reword yours if it may have set off the filter'
+    if transient_failure(reason):
+        return 'it is back at its prompt, so a message sent now reaches it'
+    return ''
 
 
 def attempt(file):
@@ -420,6 +437,8 @@ def notify_turn_failures():
         for (ident, owner), messages in senders.items():
             body = ("%s's turn failed, so what you sent it was probably not handled and no reply is coming: %s"
                     % (failure.get('name'), failure.get('reason')))
+            if after_failure(failure.get('reason')):
+                body += '. ' + after_failure(failure.get('reason'))
             request = dict(op='receive', id=secrets.token_hex(12), recipient=ident, body=body,
                            sender=dict(id='service:peer', name='peer', host=host(), mode='default'))
             try:

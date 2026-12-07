@@ -573,8 +573,16 @@ def claim_name(ident, preferred, explicit=False, rename=False, process=None, rep
 
 
 def failure_reason(event):
-    """Why Claude's turn ended in an API error (StopFailure): rate_limit, overloaded, billing_error, … and its detail."""
+    """Why Claude's turn ended in an API error (StopFailure): rate_limit, overloaded, billing_error, … and its detail.
+    The code alone can mislead: Claude Code reports a refusal by the model's safeguards as invalid_request, so a
+    sender heard its report failed on an invalid request and its resend was held as if the agent were stuck (12/07).
+    The first line of the error Claude Code showed goes along: last_assistant_message is then its own "API Error: …"
+    text, and anything else in it is left out, since it could be conversation."""
     why = ' '.join(str(event.get(k) or '') for k in ('error', 'error_details')).strip()
+    shown = str(event.get('last_assistant_message') or '').strip()
+    shown = shown.split('\n', 1)[0][len('API Error:'):].strip() if shown.startswith('API Error:') else ''
+    if shown and shown not in why:
+        why = why + ' — ' + shown if why else shown
     return re.sub(r'\s+', ' ', why)[:300] or 'turn-failed'
 
 

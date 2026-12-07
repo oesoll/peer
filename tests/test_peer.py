@@ -930,6 +930,26 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(rec['stage'], 'held')
         self.assertEqual(rec['reason'], 'its last turn failed (rate_limit resets 5pm); delivered when it takes its next turn')
 
+    def test_a_refused_turn_says_so_and_mail_still_goes(self):
+        # Claude Code reports a safeguards refusal as invalid_request; only the error it showed says what it was
+        shown = ("API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup).\n\n"
+                 "It looked like a request for Claude's internal reasoning.")
+        row, request = self.failing_setup()
+        failed = self.observe('StopFailure', sid='worker', error='invalid_request', last_assistant_message=shown)
+        self.assertEqual(failed['reason'], "invalid_request — Opus 5.5's safeguards flagged this message "
+                                           "(https://www.anthropic.com/legal/aup).")
+        sent = self.notices()
+        self.assertIn('safeguards', sent[0]['body'])
+        self.assertIn('a message sent now reaches it', sent[0]['body'])
+        # the resend is not held for a next turn nobody may start
+        req, _ = self.message(failed)
+        d.attempt(c.mail_path(failed['id'], req['id']))
+        self.assertNotIn('turn failed', c.receipt(req['id']).get('reason') or '')
+        # anything but Claude Code's own error text stays out: it could be conversation
+        other = self.observe('StopFailure', sid='w3', error='unknown', last_assistant_message='Here is the plan: …')
+        self.assertEqual(other['reason'], 'unknown')
+        self.assertEqual(self.notices(), [], 'no second notice for the same message')
+
     def test_hold_targets_and_fields(self):
         def held(name):  # a real holder: this test process stands in as the agent's ancestor
             (self.root / (name + '.json')).write_text(json.dumps(dict(holder=self.proc['pid'])))
