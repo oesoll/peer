@@ -930,6 +930,26 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(rec['stage'], 'held')
         self.assertEqual(rec['reason'], 'its last turn failed (rate_limit resets 5pm); delivered when it takes its next turn')
 
+    def test_say_dash_reads_stdin_and_does_not_wait_forever(self):
+        def run(write=b'', close=True):
+            r, w = os.pipe()
+            os.write(w, write)
+            if close:
+                os.close(w)
+            try:
+                with os.fdopen(r) as stdin, patch.object(sys, 'stdin', stdin), patch.object(cli, 'STDIN_WAIT', .2):
+                    return cli.stdin_text()
+            finally:
+                if not close:
+                    os.close(w)
+        self.assertEqual(run('안녕 there\n'.encode()), '안녕 there\n')
+        start = time.time()
+        with self.assertRaisesRegex(ValueError, 'nothing arrived on stdin'):
+            run(close=False)  # a stdin left open with no writer: an error, not a hang
+        with self.assertRaisesRegex(ValueError, 'stopped after 4 bytes'):
+            run(b'half', close=False)
+        self.assertLess(time.time() - start, 2)
+
     def test_a_refused_turn_says_so_and_mail_still_goes(self):
         # Claude Code reports a safeguards refusal as invalid_request; only the error it showed says what it was
         shown = ("API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup).\n\n"

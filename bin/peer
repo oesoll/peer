@@ -369,6 +369,31 @@ def pair(argv):
     return peer_lan.pair_listen(confirm)
 
 
+# Seconds `peer say NAME -` waits for its text to start and for each next piece. Long enough for a command that
+# thinks before it prints; one slower than this can be captured first (text=$(cmd)).
+STDIN_WAIT = 30
+
+
+def stdin_text():
+    """The text for `peer say NAME -`. A plain read waits for end of input, and a stdin nobody writes to never ends:
+    an agent whose tool runner left stdin open sat 7+ minutes on one (12/07 sm feedback). So the text has to keep
+    arriving, and a stall is an error the caller can act on."""
+    if sys.stdin.isatty():
+        raise ValueError("'-' reads the message from stdin; pipe it in: printf '%s' \"$text\" | peer say NAME -")
+    import select
+    fd, chunks = sys.stdin.fileno(), []
+    while True:
+        if not select.select([fd], [], [], STDIN_WAIT)[0]:
+            got = sum(map(len, chunks))
+            what = ('stdin stopped after %d bytes without ending (%ds)' % (got, STDIN_WAIT) if got else
+                    'nothing arrived on stdin in %ds: nothing is writing to it' % STDIN_WAIT)
+            raise ValueError(what + "; pipe the text in and close it: printf '%s' \"$text\" | peer say NAME -")
+        data = os.read(fd, 65536)
+        if not data:
+            return b''.join(chunks).decode('utf-8', 'replace')
+        chunks.append(data)
+
+
 def main(argv):
     if argv and argv[0] == '_rpc':
         # The request comes on stdin; an argument is still accepted from callers that send it that way.
@@ -440,8 +465,8 @@ def main(argv):
   peer serve                         answer paired machines with messages only (run it on each)
 
 From a script: peer say NAME - --from SCRIPT [--id 24_HEX] [--session ID]
-  '-' reads the text from stdin; it arrives from service:SCRIPT. A retry with the same --id is the
-  same message. --session refuses to send if NAME now runs another engine session.
+  '-' reads the text from stdin (it must start within 30 s and end); it arrives from service:SCRIPT.
+  A retry with the same --id is the same message. --session refuses to send if NAME now runs another engine session.
 
 Messages go through each engine's own input path, never your terminal:
 a draft you are typing stays intact and an approval prompt never gets an Enter.
@@ -468,7 +493,7 @@ One live namesake wins over stopped sessions. Add --json for scripts.''')
         args = parser.parse_args(argv[1:])
         if not 0 < args.timeout <= 60:
             raise ValueError('timeout must be in (0, 60] seconds')
-        result = say(args.name, sys.stdin.read() if args.text == '-' else args.text, argv[0] == 'ask', args.timeout,
+        result = say(args.name, stdin_text() if args.text == '-' else args.text, argv[0] == 'ask', args.timeout,
                      sender_name=args.sender_name, ident=args.id, expected_session=args.session)
     elif argv[0] == 'receipt':
         if len(argv) != 2 or '/' not in argv[1]:
