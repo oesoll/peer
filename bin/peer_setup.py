@@ -223,7 +223,8 @@ def install(argv):
         print(('removed peer from ' if remove else 'updated ') + path)
     if not changed:
         print('nothing to change')
-    if not remove and codex_dir().exists():
+    if not remove and str(codex_dir() / 'hooks.json') in changed:
+        # Only when they changed: said on every install, it sent people to approve hooks Codex already trusted.
         print('Codex: open /hooks in a Codex session and trust the new peer hooks; until then Codex skips them.')
     if not remove and not accept and read(settings).get('crossSessionInbound') != 'accept':
         print(INBOUND_NOTE)
