@@ -54,13 +54,35 @@ def save_text(path, text):
     return True
 
 
+def same_hook(installed, wanted):
+    """An installed peer hook that runs the same peer-hook through a python that is still there. Codex trusts each hook
+    by its text and its place in the file, so an install that rewrote one (another python3 first on the installer's
+    PATH, or the hook moved to the end) stopped every new Codex at "Hooks need review" until someone approved the
+    hooks again, before it could reach peer (12/08)."""
+    try:
+        have, want = shlex.split(installed), shlex.split(wanted)
+    except ValueError:
+        return False
+    return bool(have) and have[1:] == want[1:] and Path(have[0]).exists()
+
+
 def set_hooks(path, kind, events, remove=False, matchers=None):
+    """peer's hook in each event; one already there as it should be stays as it is and where it is (same_hook)."""
     data = read(path) if path.exists() else {}
     hooks = data.setdefault('hooks', {})
+    command = hook_command(kind)
+    placed = set()
     for event in list(hooks):
         groups = []
         for group in hooks[event]:
-            kept = [h for h in group.get('hooks', []) if MARKER not in h.get('command', '')]
+            mine = group.get('hooks', [])
+            if (not remove and event in events and event not in placed and len(mine) == 1 and mine[0].get('timeout') == 3
+                    and group.get('matcher') == (matchers or {}).get(event) and MARKER in mine[0].get('command', '')
+                    and same_hook(mine[0]['command'], command)):
+                groups.append(group)
+                placed.add(event)
+                continue
+            kept = [h for h in mine if MARKER not in h.get('command', '')]
             if kept:
                 groups.append(dict(group, hooks=kept))
         if groups:
@@ -69,7 +91,9 @@ def set_hooks(path, kind, events, remove=False, matchers=None):
             hooks.pop(event)
     if not remove:
         for event in events:
-            group = {'hooks': [{'type': 'command', 'command': hook_command(kind), 'timeout': 3}]}
+            if event in placed:
+                continue
+            group = {'hooks': [{'type': 'command', 'command': command, 'timeout': 3}]}
             if (matchers or {}).get(event):
                 group = dict(matcher=matchers[event], **group)
             hooks.setdefault(event, []).append(group)
@@ -79,7 +103,7 @@ def set_hooks(path, kind, events, remove=False, matchers=None):
 
 
 def hooks_installed(path, kind):
-    return any(h.get('command') == hook_command(kind)
+    return any(same_hook(h.get('command', ''), hook_command(kind))
                for groups in read(path).get('hooks', {}).values() for g in groups for h in g.get('hooks', []))
 
 

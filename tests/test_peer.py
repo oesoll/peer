@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -815,6 +816,26 @@ class PeerTests(unittest.TestCase):
             setup.install(['uninstall'])
         self.assertEqual(json.loads((claude / 'settings.json').read_text()), mine)
         self.assertFalse((self.root / 'no-codex').exists())  # no Codex, nothing created
+
+    def test_a_reinstall_leaves_a_working_hook_as_it_is_and_where_it_is(self):
+        # Codex trusts hooks by text and place; rewriting peer's (another python3 first on PATH, or moved behind a hook
+        # installed later) stopped every new Codex at "Hooks need review" (12/08).
+        codex = self.root / 'codex-h'; codex.mkdir()
+        other = {'type': 'command', 'command': 'later-hook', 'timeout': 3}
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.root / 'claude-h'), CODEX_HOME=str(codex)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            setup.install(['install'])
+            data = json.loads((codex / 'hooks.json').read_text())
+            for groups in data['hooks'].values():
+                groups[0]['hooks'][0]['command'] = shlex.join([sys.executable] + shlex.split(groups[0]['hooks'][0]['command'])[1:])
+                groups.append({'hooks': [other]})
+            (codex / 'hooks.json').write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')  # as save() writes
+            before = (codex / 'hooks.json').read_text()
+            with patch.object(setup.shutil, 'which', lambda name: '/elsewhere/python3'):
+                setup.install(['install'])
+            self.assertEqual((codex / 'hooks.json').read_text(), before)
+            self.assertTrue(setup.hooks_installed(codex / 'hooks.json', 'codex'))
+            setup.install(['uninstall'])
 
     def test_install_lets_codex_reply_without_an_approval(self):
         codex = self.root / 'codex-home'; codex.mkdir()
