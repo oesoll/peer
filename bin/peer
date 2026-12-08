@@ -80,6 +80,10 @@ def resolve(name):
     # Ask only where the answer can be: NAME@<this machine>, or a plain name that one live local session holds, never
     # waits on other machines. A peer on the Mac took 15 s while an unreachable Arch timed out, and its error then
     # named Arch instead of the real cause (11/22 lopin-wiki, 11/27 a closed Fine tab).
+    if name.startswith('service:'):
+        # Mail from service:NAME was sent by a script (peer say --from): there is no mailbox behind it, and "peer not
+        # found" left the agent answering it to guess why (12/07 sm feedback).
+        raise ValueError(name.split('@')[0] + ' is a script that sent with peer say --from: it has no mailbox, so it takes no replies')
     owner = name.rsplit('@', 1)[1] if '@' in name else None
     if owner in (None, host()):
         local = [r for r in local_inventory() if r['name'] == name.split('@')[0] and r['state'] != 'gone']

@@ -243,6 +243,13 @@ class PeerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'peer not found: gone-tab; run peer --all$'):
                 cli.resolve('gone-tab@test')
 
+    def test_a_script_that_sent_mail_is_named_as_one_instead_of_not_found(self):
+        # 12/07: an agent answered mail from service:NAME@HOST and got only "peer not found".
+        with patch.object(cli, 'local_inventory', side_effect=AssertionError('looked for a mailbox')), \
+                patch.object(cli, 'all_peers', side_effect=AssertionError('asked other machines')):
+            with self.assertRaisesRegex(ValueError, '^service:ci is a script .* takes no replies$'):
+                cli.resolve('service:ci@arch')
+
     def test_live_namesake_wins_and_exact_ids_resolve(self):
         live = dict(id='claude:new', session='new', name='duplicate', host='test', state='idle')
         gone = dict(live, id='claude:old', session='old', state='gone')
@@ -512,6 +519,7 @@ class PeerTests(unittest.TestCase):
             content = json.loads(got[0].split(b'\n')[1])['message']['content']
             self.assertIn('hello', content)
             self.assertEqual(hint in content if hint else 'reply:' in content, bool(hint))
+            self.assertEqual('takes no replies' in content, sender['id'].startswith('service:'))
         server.close()
 
     def test_codex_takes_back_the_sm_name_from_an_ended_conversation(self):
