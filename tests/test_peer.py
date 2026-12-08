@@ -817,6 +817,13 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(json.loads((claude / 'settings.json').read_text()), mine)
         self.assertFalse((self.root / 'no-codex').exists())  # no Codex, nothing created
 
+    def test_read_of_an_agent_whose_client_keeps_its_conversation_says_where_replies_show(self):
+        for hold, hint in (('/tmp/x.sock', 'sm tail helper'), (None, 'reach you as peer messages')):
+            row = dict(id='agy:r1', session='r1', kind='agy', name='helper', channel='adapter', hold=hold)
+            cli.write(cli.path('sessions', row['id']), row)
+            with self.assertRaisesRegex(ValueError, hint):
+                cli.rpc({'op': 'read', 'session': row['id']}, 'test')
+
     def test_a_reinstall_leaves_a_working_hook_as_it_is_and_where_it_is(self):
         # Codex trusts hooks by text and place; rewriting peer's (another python3 first on PATH, or moved behind a hook
         # installed later) stopped every new Codex at "Hooks need review" (12/08).

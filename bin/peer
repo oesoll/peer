@@ -148,7 +148,12 @@ def rpc(request, source):
         if not row:
             raise ValueError('session is not registered; refresh peer list')
         if row.get('channel') in ('adapter', 'pull'):
-            raise ValueError('this communication adapter does not expose the conversation history')
+            # Its client keeps the conversation (agy, for one), and this line alone left a lead with no way to confirm a
+            # reply (12/08 sm feedback). Say where the replies do show.
+            name = row.get('name') or request['session']
+            raise ValueError('%s (%s) keeps its conversation inside its own client, so peer cannot read it back: its replies '
+                             'reach you as peer messages%s' % (name, row.get('kind') or 'adapter',
+                                                              '; sm tail %s shows its screen' % name if row.get('hold') else ''))
         last = request.get('last', 3)
         if not isinstance(last, int) or not 1 <= last <= 10:
             raise ValueError('last must be between 1 and 10')
