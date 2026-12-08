@@ -25,6 +25,11 @@ import peer_core
 # ten minutes. A relay frame holds 8 MB; 1 MB, base64'd, fits it with room. Either side may still use another size:
 # readers go by the length they get back.
 CHUNK = 1024 * 1024
+# What one request may weigh: `peer _rpc` on the target turns away anything bigger. Only a read's answer carries a
+# CHUNK; a piece sent rides in the request, base64'd (4/3 its size) inside JSON, so it is smaller. Sent pieces were a
+# CHUNK too, which never fit: every file above about 750 KB failed with "RPC request exceeds 1 MiB" (12/06 sm feedback).
+RPC_LIMIT = 1024 * 1024
+PUT_CHUNK = (RPC_LIMIT - 16 * 1024) * 3 // 4  # 16 KB left for the path and the rest of the request
 # A read at an offset can simply be asked again, so one lost relay answer does not end a copy or a running command.
 RETRIES = 3
 
@@ -88,8 +93,16 @@ def exec_poll(request):
     return out
 
 
+def there(path):
+    """A path on this machine as the caller meant it: '~' is the home here, and so is the start of a relative path,
+    as with scp and with exec_start's cwd. The process answering runs from / on the Mac, so a copy to mac:notes/x
+    went to /notes/x (12/07 sm feedback)."""
+    path = Path(os.path.expanduser(path))
+    return path if path.is_absolute() else Path.home() / path
+
+
 def fget(request):
-    path = Path(os.path.expanduser(request['path']))
+    path = there(request['path'])
     offset = int(request.get('offset', 0))
     st = path.stat()
     with open(path, 'rb') as f:
@@ -99,7 +112,7 @@ def fget(request):
 
 
 def fput(request):
-    path = Path(os.path.expanduser(request['path']))
+    path = there(request['path'])
     part = path.with_name('.' + path.name + '.part-' + request['token'])
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(part, 'r+b' if request.get('offset', 0) else 'wb') as f:
@@ -208,8 +221,8 @@ def put(host, src, dst):
     progress = Progress('sm cp %s:%s' % (host, dst), src.stat().st_size)
     with open(src, 'rb') as f:
         while True:
-            data = f.read(CHUNK)
-            final = len(data) < CHUNK
+            data = f.read(PUT_CHUNK)
+            final = len(data) < PUT_CHUNK
             request = dict(op='fput', path=dst, offset=offset, data=base64.b64encode(data).decode(), token=token,
                            final=final, mode=mode)
             # The last piece also moves the file into place, which cannot be asked twice.

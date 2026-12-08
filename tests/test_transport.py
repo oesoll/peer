@@ -115,6 +115,33 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(there.stat().st_mode & 0o777, 0o750)
 
 
+    def test_every_piece_sent_fits_what_the_target_takes(self):
+        src = Path(self.temp.name) / 'src.bin'
+        src.write_bytes(os.urandom(peer_remote.PUT_CHUNK * 2 + 7))
+        sizes = []
+        def measured(host, request):
+            sizes.append(len(json.dumps(request)))
+            return peer_remote.OPS[request['op']](request)
+        with patch.object(peer_remote, 'call', side_effect=measured):
+            peer_remote.put('there', src, str(Path(self.temp.name) / 'far' / ('d' * 200)))
+        self.assertEqual(len(sizes), 3)
+        self.assertLessEqual(max(sizes), peer_remote.RPC_LIMIT)
+
+    def test_a_relative_path_there_starts_at_its_home_as_with_scp(self):
+        home = Path(self.temp.name) / 'home'
+        home.mkdir()
+        src, back = Path(self.temp.name) / 'src.txt', Path(self.temp.name) / 'back.txt'
+        src.write_text('x')
+        was = os.getcwd()
+        try:
+            os.chdir('/')  # where the answering process runs on the Mac
+            with patch.dict(os.environ, HOME=str(home)):
+                peer_remote.put('there', src, 'notes/x.txt')
+                peer_remote.get('there', 'notes/x.txt', back)
+        finally:
+            os.chdir(was)
+        self.assertEqual(((home / 'notes/x.txt').read_text(), back.read_text()), ('x', 'x'))
+
     def test_a_lost_relay_answer_while_it_runs_is_asked_again(self):
         real, lost = peer_remote.call, []
         def flaky(host, request):
@@ -135,7 +162,7 @@ class RemoteTests(unittest.TestCase):
 
     def test_a_piece_whose_answer_was_lost_is_sent_again_but_the_last_one_is_not(self):
         src = Path(self.temp.name) / 'src.bin'
-        src.write_bytes(os.urandom(peer_remote.CHUNK + 7))
+        src.write_bytes(os.urandom(peer_remote.PUT_CHUNK + 7))
         there = Path(self.temp.name) / 'far/dst.bin'
         sent = []
         def flaky(host, request):

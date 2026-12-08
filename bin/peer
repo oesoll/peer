@@ -397,8 +397,9 @@ def stdin_text():
 def main(argv):
     if argv and argv[0] == '_rpc':
         # The request comes on stdin; an argument is still accepted from callers that send it that way.
-        body = argv[2] if len(argv) > 2 else sys.stdin.read(1024 * 1024 + 1)
-        if len(body) > 1024 * 1024:
+        from peer_remote import RPC_LIMIT
+        body = argv[2] if len(argv) > 2 else sys.stdin.read(RPC_LIMIT + 1)
+        if len(body) > RPC_LIMIT:
             raise ValueError('RPC request exceeds 1 MiB')
         print(json.dumps(rpc(json.loads(body), argv[1])))
         return
