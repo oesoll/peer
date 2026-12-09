@@ -255,7 +255,9 @@ def account_failure(reason):
     """The engine's account needs the person (agy: "PERMISSION_DENIED: Verify your account to continue"): every turn
     fails the same way until they sign in or verify it."""
     why = (reason or '').lower()
-    return any(word in why for word in ('permission_denied', 'verify your account', 'unauthenticated', 'not logged in'))
+    # agy-tui passes on only the title agy shows for it, "Verification Required"
+    return any(word in why for word in ('permission_denied', 'verify your account', 'verification required',
+                                        'unauthenticated', 'not logged in'))
 
 
 def after_failure(reason):

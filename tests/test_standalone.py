@@ -133,6 +133,7 @@ class StandaloneTests(unittest.TestCase):
         self.assertIn('Verify your account', sent[0]['body'])
         self.assertIn('tell the user', sent[0]['body'])
         self.assertEqual(notices(), [], 'once per failure')
+        self.assertTrue(delivery.account_failure('Verification Required'))
 
     def test_lost_native_ack_is_not_retried(self):
         sock = socket.socket(socket.AF_UNIX)
