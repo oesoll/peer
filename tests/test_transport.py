@@ -222,7 +222,7 @@ class AttentionTests(unittest.TestCase):
 class ResumeTests(unittest.TestCase):
     def test_native_launch_preserves_fine_prompt_and_checks_without_starting(self):
         args = ['-y', '-m', 'gpt', '-c', 'model_reasoning_effort="high"', '--', '-opening prompt']
-        with patch.object(session, 'run_host') as run:
+        with patch.object(session, 'run_host') as run, patch.object(session, 'hosts_native', return_value=True):
             self.assertEqual(session.main(['--host', '--check', *args]), 0)
             for denied in (['resume', '--last'], ['-ry'], ['-p', 'other'], ['fork', 'id'],
                            ['exec', 'command'], ['-i', 'photo'], ['--worktree'], ['archive', 'id']):
@@ -233,6 +233,18 @@ class ResumeTests(unittest.TestCase):
                          (None, '-opening prompt', 'gpt', 'high'))
         self.assertEqual(launch.viewer, args[1:5])
         self.assertEqual(session.host_args(['-yr', 'id', '-m', 'gpt']).thread, 'id')
+
+    def test_native_launch_needs_a_codex_whose_app_server_was_tried(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(session, 'run_host') as run:
+            fake = Path(temp, 'codex')
+            with patch.dict(os.environ, PEER_CODEX_BIN=str(fake)):
+                self.assertEqual(session.main(['--host', '--check', '-y']), 1, 'no codex')
+                for version, code in (('codex-cli 0.172.0', 1), ('codex-cli 0.173.0', 0), ('codex-cli 0.175.0-alpha.1', 0),
+                                      ('codex-cli 1.0.0', 0), ('broken install', 1)):
+                    fake.write_text('#!/bin/sh\necho "%s"\n' % version)
+                    fake.chmod(0o755)
+                    self.assertEqual(session.main(['--host', '--check', '-y']), code, version)
+            run.assert_not_called()
 
     def test_native_observer_promotes_only_a_new_durable_thread_and_counts_other_work(self):
         with tempfile.TemporaryDirectory() as temp:

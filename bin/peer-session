@@ -12,6 +12,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -183,6 +184,21 @@ CODEX_COMMANDS = set('agents exec e review login logout mcp plugin app-server re
                      'unarchive fork exec-server features help'.split())
 
 
+# The oldest app-server a native host was run against; an older Codex keeps its own TUI on a PTY.
+HOST_CODEX = (0, 173)
+
+
+def hosts_native(binary):
+    """Whether this Codex's app-server is new enough for a native host. One that does not start, or whose version
+    cannot be read, is not."""
+    try:
+        out = subprocess.run([binary, '--version'], capture_output=True, text=True, timeout=8).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    found = re.search(r'(\d+)\.(\d+)', out)
+    return bool(found) and tuple(map(int, found.groups())) >= HOST_CODEX
+
+
 def host_args(args):
     thread = model = prompt = None
     config_values, viewer = {}, []
@@ -233,9 +249,10 @@ def main(args):
             if check:
                 return 1
             raise
+        binary = os.environ.get('PEER_CODEX_BIN', 'codex')
         if check:
-            return 0
-        return run_host(launch, agent_env(), os.environ.get('PEER_CODEX_BIN', 'codex'))
+            return 0 if hosts_native(binary) else 1
+        return run_host(launch, agent_env(), binary)
     args = stock_args('codex', args)
     if tui_args(args, '') is None:
         os.execvp(launcher('codex')[0], launcher('codex') + args)
