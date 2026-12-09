@@ -220,6 +220,39 @@ class AttentionTests(unittest.TestCase):
 
 
 class ResumeTests(unittest.TestCase):
+    def test_native_launch_preserves_fine_prompt_and_checks_without_starting(self):
+        args = ['-y', '-m', 'gpt', '-c', 'model_reasoning_effort="high"', '--', '-opening prompt']
+        with patch.object(session, 'run_host') as run:
+            self.assertEqual(session.main(['--host', '--check', *args]), 0)
+            for denied in (['resume', '--last'], ['-ry'], ['-p', 'other'], ['fork', 'id'],
+                           ['exec', 'command'], ['-i', 'photo'], ['--worktree'], ['archive', 'id']):
+                self.assertEqual(session.main(['--host', '--check', *denied]), 1, denied)
+            run.assert_not_called()
+        launch = session.host_args(args)
+        self.assertEqual((launch.thread, launch.prompt, launch.model, launch.effort),
+                         (None, '-opening prompt', 'gpt', 'high'))
+        self.assertEqual(launch.viewer, args[1:5])
+        self.assertEqual(session.host_args(['-yr', 'id', '-m', 'gpt']).thread, 'id')
+
+    def test_native_observer_promotes_only_a_new_durable_thread_and_counts_other_work(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = peer_codex.NativeCodex(Path(temp), session.host_args(['-ry', 'original']))
+            rollout = Path(temp, 'rollout.jsonl')
+            old = {'id': 'original', 'createdAt': run.started - 20, 'status': {'type': 'active'}}
+            new = {'id': 'new', 'createdAt': run.started, 'status': {'type': 'idle'}, 'path': str(rollout)}
+            client = unittest.mock.Mock()
+            with patch.object(peer_codex, 'loaded_threads', return_value=[old, new]), \
+                    patch.object(peer_codex, 'observe_thread', return_value=False) as observe:
+                run.observe(client, None)
+                self.assertEqual(json.loads(run.ready.read_text())['thread'], 'original')
+                rollout.touch()
+                run.observe(client, None)
+                self.assertEqual(json.loads(run.ready.read_text())['viewer'], ['resume', 'new'])
+                self.assertEqual((run.directory / 'thread').read_text().strip(), 'new')
+                self.assertEqual(observe.call_args_list[-2].kwargs['holder_busy'], True)
+                self.assertIsNone(observe.call_args_list[-1].kwargs['holder_busy'])
+                self.assertEqual(run.current, 'new')
+
     def test_stock_engines_get_their_own_flags_not_the_wrapper_shorthand(self):
         skip, bypass = '--dangerously-skip-permissions', '--dangerously-bypass-approvals-and-sandbox'
         with tempfile.TemporaryDirectory() as cfg, patch.dict(os.environ, PEER_CONFIG=cfg):

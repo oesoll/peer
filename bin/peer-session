@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 import time
-from peer_codex import prepare_resume, watch
+from peer_codex import HostLaunch, prepare_resume, run_host, watch
 from peer_core import config, launcher, read, root
 from peer_transport import BIN
 
@@ -176,7 +176,66 @@ def agent_env():
     return env
 
 
+# Reserve stock commands even if a local wrapper shows its own help. A literal
+# prompt that looks like a command can still be passed after --.
+CODEX_COMMANDS = set('agents exec e review login logout mcp plugin app-server remote-control app completion '
+                     'update doctor sandbox debug resume queue archive delete migrate-rollouts migrate-nfs-db '
+                     'unarchive fork exec-server features help'.split())
+
+
+def host_args(args):
+    thread = model = prompt = None
+    config_values, viewer = {}, []
+    rest = iter(args)
+    for word in rest:
+        if word == '--':
+            leftovers = list(rest)
+            if len(leftovers) != 1 or prompt is not None:
+                raise ValueError('expected one opening prompt after --')
+            prompt, = leftovers
+            break
+        if word in BYPASS or word == '-y':
+            continue
+        if word in ('resume', '-ry', '-yr') and thread is None and prompt is None:
+            thread = next(rest, '')
+            if not thread or thread.startswith('-'):
+                raise ValueError('native resume needs a thread ID')
+            continue
+        option, eq, value = word.partition('=')
+        if option in ('-m', '--model', '-c', '--config'):
+            value = value if eq else next(rest, '')
+            if not value or value.startswith('-'):
+                raise ValueError('missing value for ' + option)
+            if option in ('-m', '--model'):
+                model = value
+                viewer.extend(('-m', value))
+            else:
+                key, sep, setting = value.partition('=')
+                if not sep or not key.strip():
+                    raise ValueError('expected key=value for ' + option)
+                config_values[key.strip()] = setting.strip()
+                viewer.extend(('-c', value))
+        elif word.startswith('-') or (word in CODEX_COMMANDS and thread is None) or prompt is not None:
+            raise ValueError('unsupported native Codex argument: ' + word)
+        else:
+            prompt = word
+    model = model or config_values.get('model', '').strip('"\'') or None
+    effort = config_values.get('model_reasoning_effort', '').strip('"\'') or None
+    return HostLaunch(thread, prompt, model, effort, config_overrides(viewer), viewer)
+
+
 def main(args):
+    if args[:1] == ['--host']:
+        check = args[1:2] == ['--check']
+        try:
+            launch = host_args(args[2:] if check else args[1:])
+        except ValueError:
+            if check:
+                return 1
+            raise
+        if check:
+            return 0
+        return run_host(launch, agent_env(), os.environ.get('PEER_CODEX_BIN', 'codex'))
     args = stock_args('codex', args)
     if tui_args(args, '') is None:
         os.execvp(launcher('codex')[0], launcher('codex') + args)
