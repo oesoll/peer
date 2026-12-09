@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from dataclasses import dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from typing import Final, Sequence
+import time
+from typing import Final, Optional, Sequence
 
 from peer_agy_acp import ACPError, FRAME_LIMIT, Message, Wire, fields, result, text, visible
 from peer_core import alive, config, launcher, lock, path, read, root, valid_name
@@ -272,6 +274,38 @@ async def supervise(options: Launch) -> None:
             signal.signal(sig, handler)
 
 
+def tui() -> Optional[Path]:
+    """agy-tui, the full-screen client, when it is installed beside peer and a person's terminal is on both ends.
+    PEER_AGY_TUI=0 keeps this text client; PEER_AGY_TUI=/path picks another build."""
+    choice = os.environ.get('PEER_AGY_TUI', '')
+    if choice == '0' or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    exe = Path(choice) if choice else BIN / 'agy-tui'
+    return exe if exe.is_file() and os.access(exe, os.X_OK) else None
+
+
+def claim(sid: str) -> int:
+    """The resume lock as peer_core.lock takes it, but kept open across exec: agy-tui holds it while it lives."""
+    file = path('agy-load', sid)
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(file.with_suffix('.lock'), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    end = time.monotonic() + .02
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                os.close(fd)
+                raise TimeoutError('peer state busy; try again')
+            time.sleep(.002)
+    if alive(read(path('sessions', 'agy:' + sid))):
+        os.close(fd)
+        raise ACPError('this agy conversation already has a live peer owner')
+    os.set_inheritable(fd, True)
+    return fd
+
+
 def run(args: Sequence[str]) -> int:
     """Run the dedicated ACP conversation with working directory inherited from the holder."""
     parser = argparse.ArgumentParser(prog='peer run agy', description=__doc__, allow_abbrev=False)
@@ -287,6 +321,12 @@ def run(args: Sequence[str]) -> int:
         name = valid_name(os.environ.get('PEER_NAME', ''))
         sid = conversation(parsed.conversation) if parsed.conversation else ''
         options = Launch(name, sid, parsed.sandbox, parsed.model, parsed.skip_permissions, ' '.join(parsed.prompt))
+        if exe := tui():
+            env = dict(os.environ, PEER_BIN=str(BIN))
+            if sid:
+                # agy-tui marks it close-on-exec first, so agy and what agy starts never hold it.
+                env['PEER_AGY_LOCK_FD'] = str(claim(sid))
+            os.execve(exe, [str(exe), *args], env)
         if sid:
             # Claim before load, not only at adapter registration, so two
             # concurrent resume launches cannot both load the same UUID.
