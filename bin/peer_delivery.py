@@ -251,8 +251,17 @@ def transient_failure(reason):
         and not any(word in why for word in ('rate_limit', 'billing', 'usage', 'quota'))
 
 
+def account_failure(reason):
+    """The engine's account needs the person (agy: "PERMISSION_DENIED: Verify your account to continue"): every turn
+    fails the same way until they sign in or verify it."""
+    why = (reason or '').lower()
+    return any(word in why for word in ('permission_denied', 'verify your account', 'unauthenticated', 'not logged in'))
+
+
 def after_failure(reason):
     """What the sender of a message the failed turn did not handle can do now."""
+    if account_failure(reason):
+        return 'its account needs the user (sign in or verify) before any turn can run, so tell the user rather than send it again'
     if refused(reason):
         return 'it is back at its prompt, so a message sent now reaches it; reword yours if it may have set off the filter'
     if transient_failure(reason):

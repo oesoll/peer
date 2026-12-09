@@ -2,15 +2,20 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import time
 
 from peer_core import (ADAPTER_KINDS, alive, ancestry, claim_name, drop_inherited_identity, hold_fields, host,
-                       lock, path, public, read, session_key, target, valid_name, write)
+                       lock, path, public, read, record_turn_failure, session_key, target, valid_name, write)
 
 
 def register(argv):
     parser = argparse.ArgumentParser(prog='peer adapter')
-    parser.add_argument('event', choices=('start', 'working', 'idle', 'blocked', 'stop'))
+    # idle: a turn ended well. failed: it ended with an error (--reason, as the engine said it); the agent is back at its
+    # prompt, and whoever sent what that turn was handling hears why, since their receipt said delivered and no reply
+    # will come (12/09: an agy turn failed on its account and two messages sat ten minutes unnoticed).
+    parser.add_argument('event', choices=('start', 'working', 'idle', 'failed', 'blocked', 'stop'))
+    parser.add_argument('--reason', default='', help='failed: why the turn failed')
     parser.add_argument('--kind', choices=ADAPTER_KINDS, required=True)
     parser.add_argument('--session', required=True)
     parser.add_argument('--name', type=valid_name, required=True)
@@ -47,9 +52,13 @@ def register(argv):
         elif (row.get('channel') != 'adapter' or row.get('process') != owner
               or row.get('adapter_socket') != str(args.socket) or row.get('state') == 'gone'):
             raise ValueError('stale or unregistered adapter endpoint')
-        state = {'start': 'idle', 'stop': 'gone'}.get(args.event, args.event)
+        state = {'start': 'idle', 'stop': 'gone', 'failed': 'idle'}.get(args.event, args.event)
         now = time.time()
         row.update(state=state, observed=now, reason='permission-or-question' if state == 'blocked' else 'adapter',
                    since=row.get('since', now) if state == row.get('state') else now)
+        if args.event == 'idle':
+            row['turn_ok_at'] = now  # what was asked before this was handled: a later failure does not report it
         write(file, row)
+        if args.event == 'failed':
+            record_turn_failure(dict(row, reason=re.sub(r'\s+', ' ', args.reason).strip()[:300] or 'turn failed'))
     return public(row)

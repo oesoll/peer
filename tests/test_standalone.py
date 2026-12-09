@@ -100,6 +100,40 @@ class StandaloneTests(unittest.TestCase):
         switch('stop', 'two')
         self.assertIn('does not identify', self.cli('me', PEER_SELF='opencode:two', fail=True))
 
+    def test_a_turn_an_adapter_reports_failed_tells_its_sender_why(self):
+        # 12/09: an agy turn failed on its account (403); the sender saw "delivered" and heard nothing.
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        address = self.dir / 'input'
+        sock.bind(str(address))
+        sock.listen()
+        adapter = lambda event, *more: self.cli('adapter', event, '--kind', 'agy', '--pid', os.getpid(),
+                                                '--session', 'a' * 8 + '-0000-0000-0000-' + 'a' * 12,
+                                                '--name', 'neon', '--socket', address, *more)
+        row = adapter('start')
+        def delivered(ident):
+            req = dict(id=ident * 24, recipient=row['id'], body='review this',
+                       sender=dict(id='claude:lead', name='lead', host='fixture'))
+            with patch.object(delivery, 'start_worker'):
+                delivery.receive(req, 'fixture')
+            core.update_receipt(req['id'], stage='delivered', delivered=__import__('time').time())
+        def notices():
+            sent = []
+            with patch.object(delivery, 'receive', side_effect=lambda req, source: sent.append(req)):
+                delivery.notify_turn_failures()
+            return sent
+        delivered('a')
+        adapter('idle')   # that turn ended well: the message was handled
+        self.assertEqual(adapter('failed', '--reason', 'overloaded')['state'], 'idle')
+        self.assertEqual(notices(), [])
+        delivered('b')
+        adapter('failed', '--reason', 'PERMISSION_DENIED: Verify your account to continue')
+        sent = notices()
+        self.assertEqual([m['recipient'] for m in sent], ['claude:lead'])
+        self.assertIn('Verify your account', sent[0]['body'])
+        self.assertIn('tell the user', sent[0]['body'])
+        self.assertEqual(notices(), [], 'once per failure')
+
     def test_lost_native_ack_is_not_retried(self):
         sock = socket.socket(socket.AF_UNIX)
         self.addCleanup(sock.close)
