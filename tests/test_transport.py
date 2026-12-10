@@ -259,11 +259,43 @@ class ResumeTests(unittest.TestCase):
                 self.assertEqual(json.loads(run.ready.read_text())['thread'], 'original')
                 rollout.touch()
                 run.observe(client, None)
+                self.assertEqual(run.current, 'original', 'an empty record cannot be read back yet')
+                rollout.write_text('{}\n')
+                run.observe(client, None)
                 self.assertEqual(json.loads(run.ready.read_text())['viewer'], ['resume', 'new'])
                 self.assertEqual((run.directory / 'thread').read_text().strip(), 'new')
                 self.assertEqual(observe.call_args_list[-2].kwargs['holder_busy'], True)
                 self.assertIsNone(observe.call_args_list[-1].kwargs['holder_busy'])
                 self.assertEqual(run.current, 'new')
+
+    def test_native_start_waits_until_its_new_thread_can_be_read_back(self):
+        # 12/10: the record of a new thread is empty for a moment, and reading it then ended the agent at startup.
+        with tempfile.TemporaryDirectory() as temp:
+            run = peer_codex.NativeCodex(Path(temp), session.host_args(['--', 'go']))
+            rollout = Path(temp, 'rollout.jsonl')
+            thread = {'id': 'new', 'createdAt': run.started, 'status': {'type': 'active'}, 'path': str(rollout)}
+            def call(method, params):
+                if method == 'turn/start':
+                    rollout.touch()
+                    threading.Timer(.15, rollout.write_text, ['{']).start()
+                return {'thread': thread}
+            client, server = unittest.mock.Mock(), unittest.mock.Mock()
+            client.call.side_effect = call
+            server.poll.return_value = None
+            empty = RPCError('rollout at rollout.jsonl is empty')
+            def loaded(client):
+                self.assertTrue(rollout.stat().st_size)
+                if reads.call_count < 3:
+                    raise empty
+                return [thread]
+            with patch.object(peer_codex, 'loaded_threads', side_effect=loaded) as reads, \
+                    patch.object(peer_codex, 'observe_thread', return_value=False):
+                run.initialize(client, server, threading.Event(), True)
+            self.assertEqual(json.loads(run.ready.read_text())['thread'], 'new')
+            server.poll.return_value = 1   # an app-server that died is not waited for
+            run.published = None
+            with patch.object(peer_codex, 'loaded_threads', side_effect=empty), self.assertRaises(RPCError):
+                run.initialize(client, server, threading.Event(), False)
 
     def test_stock_engines_get_their_own_flags_not_the_wrapper_shorthand(self):
         skip, bypass = '--dangerously-skip-permissions', '--dangerously-bypass-approvals-and-sandbox'

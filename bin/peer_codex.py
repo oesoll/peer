@@ -214,7 +214,11 @@ def thread_order(thread):
 
 
 def has_rollout(thread):
-    return bool(thread.get('path') and Path(thread['path']).is_file())
+    """The thread's record is on disk and no longer empty: Codex makes the file first and writes to it a moment later."""
+    try:
+        return bool(thread.get('path')) and Path(thread['path']).stat().st_size > 0
+    except OSError:
+        return False
 
 
 class NativeCodex:
@@ -244,16 +248,25 @@ class NativeCodex:
             return
         thread = result['thread']
         self.order = thread_order(thread)
+        until = time.monotonic() + 10
         if first and self.launch.prompt:
             client.call('turn/start', {'threadId': self.current, 'input': [{'type': 'text', 'text': self.launch.prompt}]})
-            until = time.monotonic() + 10
             while not has_rollout(thread) and server.poll() is None and not stopped.wait(.05):
                 if time.monotonic() >= until:
                     raise RuntimeError('Codex did not save the opening turn')
-        if not stopped.is_set():
-            self.observe(client, server)
+        while not stopped.is_set():
+            try:
+                self.observe(client, server)
+            except RPCError:
+                # The server cannot read a thread back before its record's first line is written ("rollout … is empty"),
+                # and giving up on that ended an agent whose opening turn was already running (12/10 sm feedback).
+                if server.poll() is not None or time.monotonic() >= until:
+                    raise
+                stopped.wait(.05)
+                continue
             if self.published != self.current:
                 raise RuntimeError('Codex did not load the initial thread')
+            break
 
     def publish(self):
         viewer = ['resume', self.current] if self.current else [*self.launch.viewer, BYPASS_ARG]

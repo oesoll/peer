@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import time
+import peer_core
 from peer_core import (adopt_fine_tabs, alive, claim_name, claude_processes, fine_tabs, revive, host, key, lock, me, path,
                        permission_mode, process, public, read, receipt, recent_receipts, root, session, sessions, title_name,
                        update_receipt, valid_name, write)
@@ -105,11 +106,52 @@ def resolve(name):
         live = [r for r in matches if r['state'] != 'gone']
         if len(live) == 1:
             return live[0]
+    if owner in (None, host()) and all(r['state'] == 'gone' for r in matches):
+        unopened(name, matches)
     if len(matches) == 1:
         return matches[0]
     if matches:
-        raise ValueError('ambiguous name; use ' + ' or '.join(r['id'] + '@' + r['host'] for r in matches))
+        raise ValueError(choose(name, matches))
     raise ValueError('peer not found: ' + name + '; run peer --all' + ('; unreachable: ' + '; '.join(errors) if errors else ''))
+
+
+def unopened(name, ended):
+    """Refuse when sm runs NAME but the agent has no conversation yet: ENDED are earlier ones of that name, and mail
+    to one of those would never be read (12/10: a Codex started without a prompt, with two ended tries before it)."""
+    entry = peer_core.sm_entry(name)
+    if not entry.get('hold') or entry.get('kind') == 'shell' or any(r.get('hold') == entry['hold'] for r in ended) \
+            or peer_core.sm().status(entry) != 'running':
+        return
+    raise ValueError(name + ' is running in sm but has no conversation yet, so no message can reach it. ' + (
+        'A Codex opens one with its first message: if it was started without a prompt, type in its pane or start it '
+        'again with one (sm spawn NAME --kind codex --fresh -- "prompt"); else try again in a moment'
+        if entry.get('kind') == 'codex' else 'Try again in a moment'))
+
+
+def choose(name, rows):
+    """Several agents answer to NAME: what each is and what to call it, one line each. The ids alone told a sender
+    nothing about which was the one it meant, or that all of them had ended (12/10 sm feedback)."""
+    rows = sorted(rows, key=lambda r: (r['state'] == 'gone', -(r.get('since') or 0)))
+    live = [r for r in rows if r['state'] != 'gone']
+    lines = ['%s is the name of %d agents; use one of these instead:' % (name, len(rows)) if live else
+             '%s is the name of %d conversations, and all have ended: a message waits until the one it is sent to is '
+             'resumed. To leave it anyway, use one of these instead:' % (name, len(rows))]
+    for r in rows:
+        there = [o for o in rows if o['host'] == r['host']]
+        alone = len(there) == 1 or (r['state'] != 'gone' and sum(o['state'] != 'gone' for o in there) == 1)
+        since = ago(r.get('since'))
+        about = [r.get('kind'), 'ended %s ago' % since if r['state'] == 'gone' else '%s for %s' % (r['state'], since),
+                 clean(short_path(r.get('cwd')), 60), clean(r.get('title'), 50)]
+        lines.append('  %s@%s  %s' % (name if alone else r['id'], r['host'], ', '.join(a for a in about if a)))
+    return '\n'.join(lines)
+
+
+def ago(since):
+    seconds = max(0, int(time.time() - (since or time.time())))
+    for size, unit in ((86400, 'd'), (3600, 'h'), (60, 'm')):
+        if seconds >= size:
+            return '%d%s' % (seconds // size, unit)
+    return '%ds' % seconds
 
 
 def dispatch(owner, request):

@@ -261,7 +261,7 @@ class PeerTests(unittest.TestCase):
         other = dict(live, id='claude:second', session='second')
         with patch.object(cli, 'all_peers', return_value=([live, other], [])), \
                 patch.object(cli, 'local_inventory', return_value=[live, other]):
-            with self.assertRaisesRegex(ValueError, 'claude:new@test.*claude:second@test'):
+            with self.assertRaisesRegex(ValueError, '(?s)claude:new@test.*claude:second@test'):
                 cli.resolve('duplicate')
             self.assertEqual(cli.resolve('claude:second@test'), other)
         other['host'] = 'server'
@@ -270,6 +270,39 @@ class PeerTests(unittest.TestCase):
         named = dict(live, name='old')
         with patch.object(cli, 'all_peers', return_value=([gone, named], [])):
             self.assertEqual(cli.resolve('old'), named)  # names retain precedence over bare IDs
+
+    def test_a_name_several_agents_have_says_which_is_which(self):
+        # 12/10: two ids and nothing else, for two conversations that had both ended.
+        row = lambda ident, **kw: dict(dict(id=ident, session=ident, name='gem', kind='codex', host='test', cwd='/home/me/site',
+                                            title=None, state='gone', since=time.time() - 130), **kw)
+        def refusal(*rows):
+            with patch.object(cli, 'all_peers', return_value=(list(rows), [])), \
+                    patch.object(cli, 'local_inventory', return_value=[r for r in rows if r['host'] == 'test']), \
+                    self.assertRaises(ValueError) as refused:
+                cli.resolve('gem')
+            return str(refused.exception).splitlines()
+        said = refusal(row('codex:a'), row('codex:b', since=time.time() - 7300, title='Rank posts'))
+        self.assertIn('all have ended', said[0])
+        self.assertEqual(said[1:], ['  codex:a@test  codex, ended 2m ago, ~/site',
+                                    '  codex:b@test  codex, ended 2h ago, ~/site, Rank posts'])
+        said = refusal(row('codex:a'), row('codex:b', host='far', state='idle'), row('claude:c', host='near', state='working'))
+        self.assertIn('3 agents', said[0])
+        self.assertEqual({line.split()[0] for line in said[1:]}, {'gem@far', 'gem@near', 'gem@test'})
+
+    def test_mail_does_not_go_to_an_ended_namesake_of_an_agent_that_has_no_conversation_yet(self):
+        # 12/10: a Codex started without a prompt; what was sent to its name went to the ended try before it.
+        folder, layer = self.fake_sm()
+        layer.status = lambda entry: entry['status']
+        c.write(layer.entry_path('gem'), dict(name='gem', kind='codex', hold='/h/new.sock', status='running'))
+        ended = dict(id='codex:a', session='a', name='gem', kind='codex', host='test', state='gone', hold='/h/old.sock')
+        with patch.object(c, 'sm', return_value=layer), patch.object(cli, 'all_peers', return_value=([ended], [])), \
+                patch.object(cli, 'local_inventory', return_value=[ended]):
+            for name in ('gem', 'gem@test'):
+                with self.assertRaisesRegex(ValueError, 'gem is running in sm but has no conversation yet'):
+                    cli.resolve(name)
+            self.assertEqual(cli.resolve('codex:a'), ended)
+            c.write(layer.entry_path('gem'), dict(name='gem', kind='codex', hold='/h/old.sock', status='ended'))
+            self.assertEqual(cli.resolve('gem'), ended)
 
     def test_mail_for_removed_recipient_fails_and_worker_continues(self):
         row = self.observe(sid='removed')
