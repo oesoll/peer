@@ -1,17 +1,14 @@
 # peer
 
-코딩 에이전트끼리 이름으로 말을 주고받게 해 주는 도구예요.
+[English](README.md) · 한국어
 
-<a href="assets/peer-demo-ko.mp4"><img src="assets/peer-demo.gif" width="800" alt="Claude Code가 peer say로 Codex에 리뷰를 맡기고, Codex가 버그를 찾고, Claude가 고치고, Codex가 승인한다. Codex 입력창에 쓰던 글은 그대로 남는다."></a>
+실행 중인 에이전트에게 이름으로 메시지를 보냅니다. 예를 들어 Claude Code가 `review`라는 Codex 세션에 이렇게 물어볼 수 있어요.
 
-<sub>실제 Claude Code와 Codex, 38초. 누르면 전체 영상이 열려요.</sub>
-
-```
-$ peer say work-review "인증 리팩터링 끝났어, src/auth.ts 봐 줘"
-delivered · claude-native · laptop/3f9c…
+```sh
+peer say review "토큰 만료를 확인하는 테스트가 뭐야? peer say로 답해 줘."
 ```
 
-답은 보낸 에이전트의 대화에 `[from work-review@laptop] …`로 들어와요.
+답은 Claude 대화에 `[from review@HOST] …`로 들어옵니다. 상대 터미널에 글을 붙여 넣지 않으니 Codex에 쓰다 만 문장도 그대로 남아요.
 
 ## 왜 만들었나
 
@@ -40,12 +37,10 @@ peer 설정해 줘: curl -fsSL https://raw.githubusercontent.com/oesoll/peer/mai
 ```sh
 curl -fsSL https://raw.githubusercontent.com/oesoll/peer/main/install.sh | sh
                                 # ~/.local/share/peer에 받고, ~/.local/bin/peer 링크, 훅, 에이전트 스킬
-peer install --accept-inbound --codex-alias
-                                # 추천: 쉬는 Claude도 바로 받고, 평소 치는 `codex`가 받을 수 있는 세션으로 떠요
 peer doctor                     # 되는 것, 빠진 것, 채우는 명령
 ```
 
-Python 3.9 이상이면 돼요. tmux가 있으면 `peer spawn`과 가까운 순 목록도 써요. sm 세션 층이 peer 옆에 깔려 있으면 `peer spawn`은 tmux 대신 sm으로 띄워요. 설치 뒤 Codex에서 `/hooks`로 새 훅을 한 번 신뢰해 주세요.
+설치에는 Git, curl, Python 3.9 이상이 필요합니다. [seol](https://github.com/oesoll/seol)을 설치했다면 peer도 들어 있어요. tmux가 있으면 `peer spawn`과 가까운 순 목록도 써요. sm 세션 층이 peer 옆에 깔려 있으면 `peer spawn`은 tmux 대신 sm으로 띄워요. 설치 뒤 Codex에서 `/hooks`로 새 훅을 한 번 신뢰해 주세요.
 
 `peer install`은 에이전트가 peer의 메시지 명령(`peer say`, `ask`, `read`, `wait`, `me`, `notify`)을 매번 묻지 않고 실행하게도 해요. Claude는 `permissions.allow`에 `Bash(peer say:*)` 같은 규칙을, Codex는 `~/.codex/rules/peer.rules`를 넣어요. Codex의 샌드박스는 이게 없으면 peer 소켓을 막아요. 둘 다 없으면 받은 메시지에 답할 때 화면 앞에 아무도 없는 승인 창에서 멈춰요. 안에서 다른 명령을 실행하는 형태(`peer say x "$(…)"`)는 둘 다 여전히 물어요. `peer install uninstall`은 훅과 함께 이것도 지워요.
 
@@ -53,6 +48,12 @@ Python 3.9 이상이면 돼요. tmux가 있으면 `peer spawn`과 가까운 순 
 - `--codex-alias`: 셸 설정에 `alias codex='peer run codex'`를 넣어요. Codex는 peer를 거쳐 띄운 세션만 받을 수 있는데, 이 별칭이 평소 치는 `codex`를 그 세션으로 만들어요. `codex exec`, `codex login` 같은 비대화형 명령은 그대로 Codex를 실행해요.
 
 이미 떠 있던 세션은 다음 턴부터 목록에 나타나요.
+
+## 첫 메시지
+
+`peer run codex`로 연 Codex에 `peer name review`를 실행해 달라고 하세요. Claude Code에서 `peer`로 이름을 확인한 뒤 맨 위의 메시지를 보내세요. 일반 셸에서 보내면 답장을 받을 대화가 없습니다. `delivered`는 도착했다는 뜻이지 작업이 끝났다는 뜻은 아니에요.
+
+seol이 있으면 `peer spawn`은 기본적으로 Claude Code와 Codex의 승인을 건너뛰며 Codex의 샌드박스도 해제합니다. 새 세션에서 승인 절차를 유지하려면 `sm spawn reviewer --kind codex --ask --create-only`로 시작하세요. 재개하면 기본 설정으로 돌아갈 수 있습니다.
 
 ## 쓰기
 
